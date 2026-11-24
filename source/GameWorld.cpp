@@ -8,6 +8,9 @@ constexpr int   START_LIVES   = 3;
 constexpr float HERO_SPEED    = 240.0f;   ///< Pixels per second.
 constexpr float STEERING_GAIN = 12.0f;    ///< 1 / seconds: how fast velocity follows the input.
 
+constexpr float HERO_SHOT_SPEED    = 600.0f;   ///< Pixels per second.
+constexpr float HERO_FIRE_INTERVAL = 0.25f;    ///< Seconds between two hero shots.
+
 /// Half side of the box of each kind, in pixels.
 [[nodiscard]] float halfExtentFor(ActorKind kind) {
     switch (kind) {
@@ -17,6 +20,10 @@ constexpr float STEERING_GAIN = 12.0f;    ///< 1 / seconds: how fast velocity fo
         case ActorKind::Potion:    return 20.0f;
         default:                   return 24.0f;   // hero and enemies fit 3-tile corridors
     }
+}
+
+[[nodiscard]] bool isShot(ActorKind kind) {
+    return kind == ActorKind::HeroShot || kind == ActorKind::EnemyShot;
 }
 
 /// Spikes and potions stay where they were placed; everything else moves.
@@ -53,6 +60,7 @@ void GameWorld::begin(const Vector2D& heroPosition) {
     m_lives  = START_LIVES;
     m_score  = 0;
     m_status = MatchStatus::Playing;
+    m_facing = Vector2D(1.0f, 0.0f);   // before any movement, shots go right
     m_hero   = &spawn(ActorKind::Hero, heroPosition);
 }
 
@@ -76,22 +84,40 @@ void GameWorld::update(float dt, const PlayerInput& input) {
     if (m_status != MatchStatus::Playing) {
         return;
     }
+    updateTimers(dt);
     // Forces are rebuilt every step: steering, then wind.
     for (auto& actor : m_actors) {
         actor->body.acceleration = Vector2D();
     }
     steerHero(input);
+    if (input.fire) {
+        fireHeroShot();
+    }
     moveActors(dt);
     sweep();
+}
+
+void GameWorld::updateTimers(float dt) {
+    m_hero->cooldown = std::max(0.0f, m_hero->cooldown - dt);
 }
 
 void GameWorld::steerHero(const PlayerInput& input) {
     Vector2D desired;
     if (input.move.length() > EPSILON) {
         // Normalized, so the diagonal is as fast as a single arrow.
-        desired = input.move.normalized() * HERO_SPEED;
+        m_facing = input.move.normalized();
+        desired  = m_facing * HERO_SPEED;
     }
     steer(*m_hero, desired);
+}
+
+void GameWorld::fireHeroShot() {
+    if (m_hero->cooldown > 0.0f) {
+        return;
+    }
+    Actor& shot = spawn(ActorKind::HeroShot, m_hero->body.position);
+    shot.body.velocity = m_facing * HERO_SHOT_SPEED;
+    m_hero->cooldown   = HERO_FIRE_INTERVAL;
 }
 
 void GameWorld::moveActors(float dt) {
@@ -99,8 +125,12 @@ void GameWorld::moveActors(float dt) {
         if (!actor->active || !moves(actor->kind)) {
             continue;
         }
+        // Shots have no steering: only the wind bends them.
         actor->body.acceleration += m_arena.windAt(actor->body.position);
-        m_arena.moveBody(*actor, dt);
+        const bool hitWall = m_arena.moveBody(*actor, dt);
+        if (hitWall && isShot(actor->kind)) {
+            actor->active = false;   // removed by the sweep at the end of the step
+        }
     }
 }
 

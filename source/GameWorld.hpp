@@ -87,7 +87,9 @@ public:
 
 private:
     void begin(const Vector2D& heroPosition);
+    void updateTimers(float dt);
     void steerHero(const PlayerInput& input);
+    void fireHeroShot();
     void moveActors(float dt);
     void sweep();
 
@@ -96,6 +98,7 @@ private:
     std::vector<std::unique_ptr<Actor>> m_actors;   ///< Owns every actor.
     Actor*                              m_hero{nullptr};
     EntityId                            m_nextId{INITIAL_ENTITY_ID};
+    Vector2D                            m_facing{1.0f, 0.0f};   ///< Last movement direction.
 
     int         m_lives{0};
     int         m_score{0};

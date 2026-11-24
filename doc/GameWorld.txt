@@ -85,11 +85,14 @@ proposito, para os testes montarem cenas.
 Se o estado nao e Playing (vitoria ou derrota), update nao faz nada.
 Senao, em ordem:
 
-    1. zera a aceleracao de todos (as forcas sao refeitas a cada passo);
-    2. heroi: calcula a velocidade desejada pela entrada (secao 5);
-    3. move todos os atores que andam: soma o vento e chama
-       Arena::moveBody (integra e nao deixa entrar em parede);
-    4. varredura: tira os atores inativos (secao 7).
+    1. cronometros: tempo ate o proximo tiro do heroi;
+    2. zera a aceleracao de todos (as forcas sao refeitas a cada passo);
+    3. heroi: calcula a velocidade desejada pela entrada (secao 5) e,
+       se o jogador apertou Espaco, tenta atirar (secao 8);
+    4. move todos os atores que andam: soma o vento e chama
+       Arena::moveBody (integra e nao deixa entrar em parede); tiro que
+       bate em parede fica inativo;
+    5. varredura: tira os atores inativos (secao 7).
 
 Espinhos e pocoes nao andam: nem a entrada nem o vento mexem neles.
 
@@ -146,7 +149,34 @@ proprio laco, e porque um inimigo atingido por dois tiros no mesmo
 quadro tem que contar uma vez so.
 
 
-8. COMO FOI TESTADO
+8. TIROS DO HEROI
+-----------------
+Espaco atira na direcao do ULTIMO movimento. O GameWorld guarda essa
+direcao (m_facing), normalizada, e so a troca quando alguma seta esta
+apertada. Assim o heroi parado continua mirando para onde andou por
+ultimo. No comeco da partida a direcao e (1, 0): direita.
+
+Limite de 1 tiro a cada 0,25 s, com o campo cooldown do heroi:
+
+    no inicio do passo:  cooldown = max(0, cooldown - dt)
+    ao atirar:           se cooldown > 0 -> nao atira
+                         senao cria o tiro e cooldown = 0,25
+
+Segurando Espaco por 1 s saem 4 tiros (em 0; 0,25; 0,5; 0,75 s), e nao
+60 (um por quadro).
+
+O tiro nasce no centro do heroi com velocidade direcao * 600 px/s. Tiro
+contra heroi nao e colisao que interessa, entao nascer "dentro" do
+heroi nao causa nada.
+
+Depois disso o tiro e um corpo como os outros: nao tem steering, so o
+vento entra na aceleracao. Dentro de uma zona de vento ele ganha
+velocidade no sentido do vento a cada passo e faz CURVA. Quando o
+Arena::moveBody devolve true (bateu em parede), o tiro fica inativo e a
+varredura o remove no fim do passo.
+
+
+9. COMO FOI TESTADO
 -------------------
 Testes de unidade (fora do repositorio), passo fixo de 1/60 s, em mapas
 CSV feitos a mao (sala aberta 24 x 9) ou gerados por semente:
@@ -160,4 +190,12 @@ CSV feitos a mao (sala aberta 24 x 9) ou gerados por semente:
   - heroi parado no meio de cada zona de vento (sementes 1 a 10): a
     velocidade chega a vento / 12 e ele anda so na direcao do vento;
   - ator inativo sai da lista e do CollisionManager; o passo seguinte
-    roda sem erro de memoria (compilado com AddressSanitizer).
+    roda sem erro de memoria (compilado com AddressSanitizer);
+  - primeiro tiro, sem ter andado: vai para a direita a 600 px/s;
+  - depois de andar para cima e parar: o tiro vai para cima;
+  - Espaco seguro por 1 s: 4 tiros; em 0,23 s ainda 1, em 0,28 s ja 2;
+  - tiro a 160 px da parede: existe depois de 10 passos e some antes
+    de 30;
+  - tiro atravessando cada zona de vento (sementes 1 a 10): depois de
+    6 passos ganhou 500 * 6/60 = 50 px/s no sentido do vento, sem perder
+    os 600 px/s na direcao em que voava.
