@@ -1,0 +1,129 @@
+ARENA - COMO FOI FEITA A IMPLEMENTACAO
+======================================
+
+Arquivos: source/Arena.hpp e source/Arena.cpp.
+Depende de Dungeon2D, TileMap, Entity (RigidBody2D + Collision2D) e
+Vector2D. Classe NOVA do projeto final.
+
+
+1. O QUE E
+----------
+O "cenario" do jogo. A Arena junta o Dungeon2D (fase 3) e o TileMap
+(fase 3) e responde as perguntas que o jogo faz sobre o mapa:
+  - essa caixa esta dentro de uma parede?
+  - depois de um passo de fisica, onde o corpo para sem atravessar parede?
+
+Ela NAO conhece SFML: nao desenha nada e nao le teclado. Por isso pode ser
+testada sem abrir janela.
+
+    class Arena {
+        static constexpr int WIDTH_TILES  = 30;   // 30 x 64 = 1920 px
+        static constexpr int HEIGHT_TILES = 17;   // 17 x 64 = 1088 px
+        void generate(unsigned seed);
+        void loadMap(const TileMap& map);
+        static bool isPlayable(const TileMap& map);
+        const TileMap& map() const;
+        Vector2D heroStart() const;
+        bool overlapsWall(const AABB& box) const;
+        bool moveBody(Entity& entity, float dt) const;
+    };
+
+
+2. generate(seed): MAPA 30 x 17 COM PELO MENOS 40% LIVRE
+-------------------------------------------------------
+    for (s = seed; ; ++s) {
+        Dungeon2D dungeon(30, 17);
+        dungeon.generate(s);
+        m_map.loadFromDungeon(dungeon);
+        if (isPlayable(m_map)) break;
+    }
+
+Por que 30 x 17? Um teste de 20/11 mostrou que com 20 x 12 sobravam so
+76 a 141 celulas livres: salas apertadas demais para fugir de inimigos.
+Com 30 x 17 sobram 275 a 302 (54% a 59% do mapa).
+
+isPlayable conta as celulas livres e compara so com inteiros:
+
+    livres * 100 >= 40 * largura * altura
+
+Assim nao ha divisao com float (sem erro de arredondamento na fronteira:
+204 de 510 e exatamente 40% e conta como jogavel; 203 nao).
+
+Se o mapa sair apertado demais, tenta a proxima semente (seed+1). Como a
+semente seguinte e sempre a mesma, o resultado continua deterministico:
+a mesma semente sempre gera o mesmo mapa.
+
+Observacao honesta: testei as sementes 1 a 2000 e NENHUMA gerou um mapa
+abaixo de 40%. A repeticao e uma rede de seguranca que, com o Dungeon2D
+atual, nunca dispara. Ela continua no codigo porque custa uma linha e
+protege o jogo se alguem mudar o gerador.
+
+Depois do mapa, sorteia a celula onde o heroi comeca, com
+TileMap::randomEmptyCell, e guarda o CENTRO dela (TileMap::toWorld).
+
+
+3. loadMap(map)
+---------------
+Usa um mapa ja pronto (por exemplo, lido de um CSV com TileMap::loadCSV)
+em vez de gerar um. Serve para testar com mapas pequenos desenhados a mao,
+onde eu sei exatamente onde estao as paredes.
+
+
+4. overlapsWall(caixa)
+----------------------
+Converte os cantos da caixa em indices de celula e olha todas as celulas
+entre eles:
+
+    toIndices(box.min)           -> primeira coluna/linha
+    toIndices(box.max - EPSILON) -> ultima coluna/linha
+
+Por que "- EPSILON" no canto de baixo? Uma caixa de x = 64 ate x = 128
+ENCOSTA na celula 2 (que comeca em 128), mas nao entra nela. Sem o
+EPSILON, floor(128 / 64) = 2 e a celula vizinha seria contada.
+
+Qualquer celula fora do mapa conta como parede. Assim nada sai da arena,
+mesmo que o mapa tenha um buraco na borda.
+
+
+5. moveBody(entidade, dt): ANDAR SEM ATRAVESSAR PAREDE
+-----------------------------------------------------
+    1. guarda a posicao inicial;
+    2. body.integrate(dt)  -> Euler semi-implicito da fase 2: atualiza a
+       velocidade com a aceleracao e a posicao com a velocidade NOVA;
+    3. aplica so o movimento em X (Y antigo). Se a caixa cair em parede,
+       desfaz X e zera velocity.x;
+    4. aplica o movimento em Y (com o X que foi aceito). Se cair em
+       parede, desfaz Y e zera velocity.y;
+    5. devolve true se alguma parede bloqueou.
+
+Por que um eixo de cada vez? Se o heroi anda na diagonal contra uma
+parede vertical, so o X e bloqueado; o Y continua. Ele "escorrega" ao
+longo da parede em vez de grudar nela. E o comportamento que o jogador
+espera.
+
+Por que zerar a velocidade do eixo bloqueado? Senao a velocidade
+continuaria crescendo (por exemplo com o vento empurrando contra a
+parede) e o corpo ficaria "carregado" de velocidade invisivel.
+
+O valor de retorno serve para os tiros: um tiro que bate em parede e
+destruido.
+
+Limitacao conhecida: o corpo volta para a posicao do quadro anterior, nao
+encosta exatamente na parede. Pode sobrar um vao de ate velocidade * dt
+(4 px a 240 px/s e 60 quadros por segundo). Na tela isso nao aparece.
+
+
+6. COMO FOI TESTADO
+-------------------
+Testes de unidade (fora do repositorio):
+  - o mapa tem 30 x 17;
+  - sementes 1 a 50: todas com pelo menos 40% livre;
+  - mesma semente -> mesmo mapa;
+  - o mapa e exatamente o Dungeon2D rasterizado pelo TileMap;
+  - fronteira de 40%: 204 livres de 510 -> jogavel; 203 -> nao;
+  - o heroi comeca no centro de uma celula livre;
+  - overlapsWall: dentro de celula livre, entrando na parede, fora do
+    mapa e encostando exatamente na borda;
+  - empurrar contra a parede por 2 s: nunca entra, velocidade zera;
+  - diagonal contra a parede: escorrega no outro eixo;
+  - sem parede: anda velocidade * dt e integra a aceleracao.
