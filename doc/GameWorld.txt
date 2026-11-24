@@ -1,0 +1,163 @@
+GAMEWORLD - COMO FOI FEITA A IMPLEMENTACAO
+==========================================
+
+Arquivos: source/GameWorld.hpp e source/GameWorld.cpp.
+Depende de Arena, CollisionManager, NPC (Entity + sprite) e Vector2D.
+Classe NOVA do projeto final.
+
+
+1. O QUE E
+----------
+O "juiz" da partida. O GameWorld guarda TODAS as regras do jogo: como o
+heroi anda, como o vento empurra, o que acontece quando duas coisas se
+tocam, quantas vidas e pontos o jogador tem.
+
+Ele NAO abre janela, NAO le teclado e NAO desenha. Quem faz isso e o
+main.cpp (teclado e janela) e o GameRenderer (desenho). O main traduz as
+teclas num PlayerInput e chama update() uma vez por passo fixo de 1/60 s.
+
+Por que separar assim? Porque as regras podem ser testadas sem abrir
+janela: o teste monta uma cena, chama update() e confere os numeros.
+
+    enum class ActorKind { Hero, Chaser, Shooter, HeroShot, EnemyShot, Spike, Potion };
+
+    struct Actor : NPC {           // NPC = Entity (corpo + caixa) + sprite
+        ActorKind kind;
+        float     cooldown;        // tempo ate o proximo tiro
+    };
+
+    struct PlayerInput { Vector2D move; bool fire; };   // move em {-1,0,1}
+    enum class MatchStatus { Playing, Victory, Defeat };
+
+    class GameWorld {
+        void startMatch(unsigned seed);
+        void startScene(const Arena& arena, const Vector2D& heroPosition);
+        void update(float dt, const PlayerInput& input);
+        Actor& spawn(ActorKind kind, const Vector2D& position);
+        int lives() const;  int score() const;  int wave() const;
+        MatchStatus status() const;
+        Actor& hero();
+        const std::vector<std::unique_ptr<Actor>>& actors() const;
+        const Arena& arena() const;
+        const CollisionManager& collisions() const;
+    };
+
+
+2. ACTOR: TUDO QUE EXISTE NA PARTIDA E UM NPC
+---------------------------------------------
+Heroi, inimigos, tiros, espinhos e pocoes sao todos Actor. O Actor e um
+NPC da fase 4 (corpo RigidBody2D + caixa Collision2D + sprite) com um
+campo a mais: o TIPO (kind). As regras de colisao olham so os dois
+tipos do par.
+
+O GameWorld mexe so no corpo (body). O desenho copia body.position para
+o sprite. Criar um sf::Sprite nao precisa de janela, entao os testes
+continuam rodando sem tela.
+
+Tamanho das caixas (metade do lado):
+  - heroi e inimigos: 24 px (caixa 48 x 48). Os corredores do Dungeon2D
+    tem 3 celulas; com 64 px a caixa enroscaria nas quinas;
+  - tiros: 6 px;
+  - espinho e pocao: 20 px.
+
+Os atores ficam em std::vector<std::unique_ptr<Actor>>. O unique_ptr
+garante que o endereco de cada ator nao muda quando o vetor cresce. Isso
+importa porque o CollisionManager guarda PONTEIROS para eles.
+
+
+3. startMatch, startScene e spawn
+---------------------------------
+startMatch(seed): gera a arena (Arena::generate), poe o heroi no inicio
+sorteado pela arena, 3 vidas, 0 pontos, onda 1.
+
+startScene(arena, posicao): usa uma arena pronta e poe so o heroi, na
+posicao pedida. Sem espinhos e sem ondas (wave() = 0). Serve para os
+testes montarem cenas exatas: "um perseguidor aqui, um tiro ali".
+
+spawn(tipo, posicao): cria o ator, da um id e registra no
+CollisionManager. O heroi recebe PLAYER_ID (100); os outros recebem
+1000, 1001, 1002... (INITIAL_ENTITY_ID do Global.hpp). E publico de
+proposito, para os testes montarem cenas.
+
+
+4. update(dt, entrada): UM PASSO DA PARTIDA
+------------------------------------------
+Se o estado nao e Playing (vitoria ou derrota), update nao faz nada.
+Senao, em ordem:
+
+    1. zera a aceleracao de todos (as forcas sao refeitas a cada passo);
+    2. heroi: calcula a velocidade desejada pela entrada (secao 5);
+    3. move todos os atores que andam: soma o vento e chama
+       Arena::moveBody (integra e nao deixa entrar em parede);
+    4. varredura: tira os atores inativos (secao 7).
+
+Espinhos e pocoes nao andam: nem a entrada nem o vento mexem neles.
+
+
+5. MOVIMENTO DO HEROI: "STEERING" EM VEZ DE TROCAR A VELOCIDADE
+---------------------------------------------------------------
+Jeito ingenuo: velocity = direcao * 240. Problema: isso APAGA qualquer
+outra forca. O vento nunca conseguiria empurrar o heroi.
+
+Jeito usado: a entrada vira uma ACELERACAO que puxa a velocidade atual
+para a velocidade desejada:
+
+    desejada   = direcao_normalizada * 240        (0 se nenhuma seta)
+    aceleracao = (desejada - velocidade) * 12  +  vento
+    Arena::moveBody(heroi, dt)    // Euler semi-implicito da fase 2
+
+O 12 (por segundo) diz quao rapido a velocidade segue a entrada: em
+cerca de 0,25 s o heroi ja esta a ~95% da velocidade. Para o jogador
+parece instantaneo.
+
+Diagonal: a direcao e normalizada antes de multiplicar por 240. Sem
+isso, (1,1) * 240 daria 339 px/s, mais rapido na diagonal.
+
+Parede: o moveBody da Arena desfaz o eixo que entraria na parede e zera
+a velocidade desse eixo. O heroi escorrega pela parede.
+
+
+6. VENTO
+--------
+Cada corpo que anda recebe, no passo, a aceleracao da zona de vento
+onde esta o seu centro (Arena::windAt). Com o heroi parado, a conta da
+secao 5 fica:
+
+    aceleracao = (0 - v) * 12 + vento
+
+e a velocidade para de mudar quando v = vento / 12. Com vento de
+500 px/s^2 o heroi parado deriva a ~42 px/s. Ele sente o vento, mas
+continua no controle: basta andar contra.
+
+
+7. VARREDURA: TIRAR OS INATIVOS NO FIM DO PASSO
+-----------------------------------------------
+Quando algo morre no meio do passo (tiro bate na parede, inimigo leva
+tiro) ele so fica com active = false. No fim do passo:
+
+    1. para cada inativo: CollisionManager.remove(id);
+    2. apaga do vetor de atores (std::remove_if + erase).
+
+A ordem importa: o CollisionManager guarda ponteiros. Se o ator fosse
+apagado antes, o gerente ficaria com um ponteiro para memoria liberada.
+
+Por que nao apagar na hora? Porque apagar no meio do laco invalida o
+proprio laco, e porque um inimigo atingido por dois tiros no mesmo
+quadro tem que contar uma vez so.
+
+
+8. COMO FOI TESTADO
+-------------------
+Testes de unidade (fora do repositorio), passo fixo de 1/60 s, em mapas
+CSV feitos a mao (sala aberta 24 x 9) ou gerados por semente:
+  - startMatch: 3 vidas, 0 pontos, onda 1, Playing, heroi com
+    PLAYER_ID no inicio da arena (sementes 1 a 5);
+  - cada uma das 4 setas: velocidade de 240 px/s naquela direcao; com
+    a seta segura, a velocidade e a mesma em 1,0 s e 1,5 s;
+  - diagonal: modulo da velocidade 240 px/s, nao 339;
+  - 5 s andando contra a parede: a caixa nunca entra, e o heroi para
+    encostado nela;
+  - heroi parado no meio de cada zona de vento (sementes 1 a 10): a
+    velocidade chega a vento / 12 e ele anda so na direcao do vento;
+  - ator inativo sai da lista e do CollisionManager; o passo seguinte
+    roda sem erro de memoria (compilado com AddressSanitizer).
