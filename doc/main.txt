@@ -1,0 +1,154 @@
+MAIN - COMO FOI FEITA A IMPLEMENTACAO
+=====================================
+
+Arquivo: source/main.cpp.
+Depende de GameWorld (regras), GameRenderer (desenho) e SFML (janela e
+teclado). Arquivo NOVO do projeto final.
+
+
+1. O QUE E
+----------
+O ponto de entrada do jogo. O main liga as pecas:
+  - abre a janela 1280 x 720;
+  - transforma as teclas num PlayerInput;
+  - avanca o GameWorld em passos fixos de 1/60 s;
+  - controla qual tela aparece (titulo, jogando, pausa, fim de jogo,
+    vitoria);
+  - pede ao GameRenderer para desenhar.
+
+Nenhuma regra do jogo mora aqui. Por isso o main e curto: as regras
+estao no GameWorld (testadas sem janela) e o desenho no GameRenderer.
+
+Como o main.cpp fica em source/, o comando do professor
+
+    g++ -std=c++17 -I. ... source/*.cpp
+
+gera o jogo completo.
+
+
+2. ONDE ESTAO AS IMAGENS E A FONTE
+----------------------------------
+As 10 imagens e a font.ttf ficam em source/. O main procura a pasta
+nesta ordem e usa a primeira que tem font.ttf:
+
+    1. a pasta do executavel (tirada de argv[0]);
+    2. a pasta atual;
+    3. source/
+
+Assim o jogo roda tanto copiado junto com as imagens quanto a partir da
+raiz do repositorio. Se nenhuma pasta tem a fonte, usa a do executavel:
+o GameRenderer::load nao acha o arquivo, escreve o nome dele no stderr e
+o main termina com codigo 1 (pedido da spec).
+
+
+3. A VIEW: O MAPA INTEIRO NA JANELA
+-----------------------------------
+O mapa tem 30 x 17 celulas de 64 px = 1920 x 1088 px. A janela tem
+1280 x 720. Uma sf::View mostra o retangulo (0, 0, 1920, 1088) inteiro,
+sem camera andando.
+
+As proporcoes sao diferentes (1920/1088 = 1,765; 1280/720 = 1,778). Se a
+view simplesmente esticasse o mapa, as celulas ficariam achatadas. Entao
+o viewport (a parte da janela usada) fica um pouco mais estreito:
+
+    largura = proporcaoMapa / proporcaoJanela   (~0,993 da janela)
+    x       = (1 - largura) / 2                 (barras pretas iguais)
+
+Resultado: escala de ~0,66 nos dois eixos e barras de ~4 px dos lados.
+A janela nao muda de tamanho (sem sf::Style::Resize), entao a conta e
+feita uma vez so.
+
+
+4. PASSO FIXO DE 1/60 s
+-----------------------
+O GameWorld sempre recebe dt = 1/60 s. O main mede o tempo real do
+quadro com um sf::Clock e guarda num "acumulador":
+
+    acumulador += tempoDoQuadro
+    enquanto acumulador >= 1/60:
+        world.update(1/60, entrada)
+        acumulador -= 1/60
+
+Por que passo fixo? Com dt variavel a fisica muda com a velocidade do
+computador: o vento empurraria diferente e um tiro rapido poderia
+atravessar uma parede num quadro lento. Com o mesmo dt sempre, o jogo
+se comporta igual em qualquer maquina, e igual aos testes.
+
+Um quadro maior que 0,25 s (por exemplo, janela sendo arrastada) e
+cortado em 0,25 s. Senao o jogo tentaria recuperar centenas de passos de
+uma vez e travaria ainda mais ("espiral da morte").
+
+Fora do estado Playing o acumulador volta a zero: ao sair da pausa o
+jogo nao "pula" o tempo que ficou parado.
+
+
+5. TECLADO
+----------
+Movimento e tiro sao lidos a cada quadro com sf::Keyboard::isKeyPressed
+(tecla SEGURADA):
+
+    move.x = Direita - Esquerda    (-1, 0 ou 1)
+    move.y = Baixo - Cima
+    fire   = Espaco
+
+A diagonal (1, 1) e normalizada dentro do GameWorld.
+
+O isKeyPressed le o teclado do sistema inteiro, mesmo com outra janela
+na frente. Por isso a entrada so e lida quando a janela do jogo tem o
+foco (window.hasFocus()); senao vai um PlayerInput vazio.
+
+Enter, P e Esc sao EVENTOS (tecla apertada uma vez), tratados no
+pollEvent. Assim segurar P nao liga e desliga a pausa a cada quadro.
+
+
+6. MAQUINA DE ESTADOS DAS TELAS
+-------------------------------
+O estado e um Screen (enum do GameRenderer):
+
+    Title --Enter--> Playing --P--> Paused --P--> Playing
+    Playing --perdeu o foco--> Paused
+    Playing --status Victory--> Victory
+    Playing --status Defeat---> GameOver
+    Title / GameOver / Victory --Enter--> Playing (partida nova)
+    qualquer estado --Esc ou fechar--> sai do programa
+
+Partida nova: world.startMatch(semente) com uma semente do
+std::random_device. O GameWorld zera tudo: onda 1, 3 vidas, 0 pontos e
+um mapa novo.
+
+Vitoria e derrota sao decididas pelo GameWorld (status()); o main so
+olha o status depois dos passos do quadro e troca a tela.
+
+Na tela de titulo ja existe uma partida criada, que aparece escurecida
+atras do texto, mas ela nunca e atualizada: e so um fundo. O Enter cria
+outra partida, com outro mapa.
+
+
+7. DESENHO DE CADA QUADRO
+-------------------------
+    window.clear(preto)            -> as barras laterais ficam pretas
+    window.setView(view do mapa)
+    renderer.drawWorld(...)        -> mapa, vento, atores
+    renderer.drawHud(...)          -> so jogando ou em pausa
+    renderer.drawScreen(...)       -> titulo, pausa, fim, vitoria
+    window.display()
+
+Na pausa o mundo continua sendo desenhado, mas sem update: e o "jogo
+congelado" com "Pausado" por cima. A janela limita a 60 quadros por
+segundo (setFramerateLimit).
+
+
+8. COMO FOI TESTADO
+-------------------
+  - o comando de compilacao do professor (todos os source/*.cpp) gera o
+    jogo sem nenhum aviso com -Wall -Wextra (e -Wpedantic no main.cpp);
+  - os 66 testes das regras continuam passando;
+  - imagem faltando: copiei o jogo e as imagens para uma pasta
+    temporaria e apaguei spike.png. O jogo escreveu
+    "Missing asset: ./spike.png" e terminou com codigo 1. Sem a
+    font.ttf: "Missing asset: .../font.ttf" e codigo 1;
+  - o jogo abriu na tela de titulo; enviei Enter para a janela e
+    capturei a tela jogando: mapa, vento, espinhos, inimigos e placar;
+  - Esc fechou o jogo com codigo 0;
+  - a partida completa (titulo, pausa, fim de jogo, Enter, partida
+    nova) e jogada pelo usuario no teste de aceitacao.
