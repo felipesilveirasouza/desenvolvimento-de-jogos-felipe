@@ -1,6 +1,7 @@
 #include "Arena.hpp"
 
 #include <algorithm>
+#include <queue>
 
 namespace {
 
@@ -223,4 +224,64 @@ Vector2D Arena::randomCellAwayFrom(const Vector2D& from, float minTiles) const {
         }
     }
     return farthest;   // no draw was far enough: the best one found
+}
+
+Vector2D Arena::nextStepToward(const Vector2D& from, const Vector2D& to) const {
+    const int width  = m_map.width();
+    const int height = m_map.height();
+    int fromCol = 0, fromRow = 0, toCol = 0, toRow = 0;
+    m_map.toIndices(from, fromCol, fromRow);
+    m_map.toIndices(to, toCol, toRow);
+
+    auto inside = [&](int col, int row) {
+        return col >= 0 && row >= 0 && col < width && row < height;
+    };
+    if ((fromCol == toCol && fromRow == toRow)
+        || !inside(fromCol, fromRow) || !inside(toCol, toRow)
+        || m_map.isWall(toCol, toRow)) {
+        return to;
+    }
+
+    // Breadth-first search FROM THE TARGET: afterwards distance[cell] is the
+    // number of steps from that cell to the target.
+    std::vector<int> distance(static_cast<std::size_t>(width) * height, -1);
+    std::queue<int> frontier;
+    distance[toRow * width + toCol] = 0;
+    frontier.push(toRow * width + toCol);
+
+    constexpr int DCOL[4] = { 1, -1, 0, 0 };
+    constexpr int DROW[4] = { 0, 0, 1, -1 };
+
+    while (!frontier.empty()) {
+        const int cell = frontier.front();
+        frontier.pop();
+        const int col = cell % width;
+        const int row = cell / width;
+        for (int k = 0; k < 4; ++k) {
+            const int nCol = col + DCOL[k];
+            const int nRow = row + DROW[k];
+            if (!inside(nCol, nRow) || m_map.isWall(nCol, nRow)) {
+                continue;
+            }
+            const int next = nRow * width + nCol;
+            if (distance[next] == -1) {
+                distance[next] = distance[cell] + 1;
+                frontier.push(next);
+            }
+        }
+    }
+
+    // Step to the neighbour that is one step closer to the target.
+    const int here = distance[fromRow * width + fromCol];
+    if (here <= 0) {
+        return to;   // the target cannot be reached from here
+    }
+    for (int k = 0; k < 4; ++k) {
+        const int nCol = fromCol + DCOL[k];
+        const int nRow = fromRow + DROW[k];
+        if (inside(nCol, nRow) && distance[nRow * width + nCol] == here - 1) {
+            return m_map.toWorld(nCol, nRow);
+        }
+    }
+    return to;
 }

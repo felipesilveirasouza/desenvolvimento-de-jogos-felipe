@@ -15,6 +15,7 @@ O "cenario" do jogo. A Arena junta o Dungeon2D (fase 3) e o TileMap
   - quanto o vento empurra neste ponto?
   - onde estao os espinhos?
   - onde um inimigo pode aparecer, longe do heroi?
+  - para onde o perseguidor deve andar para contornar as paredes?
 
 Ela NAO conhece SFML: nao desenha nada e nao le teclado. Por isso pode ser
 testada sem abrir janela.
@@ -33,6 +34,7 @@ testada sem abrir janela.
         Vector2D windAt(const Vector2D& world) const;
         const std::vector<Vector2D>& spikes() const;
         Vector2D randomCellAwayFrom(const Vector2D& from, float minTiles) const;
+        Vector2D nextStepToward(const Vector2D& from, const Vector2D& to) const;
     };
 
     struct WindZone { Rect cells; Vector2D acceleration; };
@@ -187,7 +189,41 @@ mapa onde nenhuma celula esta longe o bastante, ela devolve a melhor que
 achou em vez de travar o jogo num laco infinito.
 
 
-9. COMO FOI TESTADO
+9. nextStepToward(de, para): CONTORNAR PAREDES (busca em largura)
+-----------------------------------------------------------------
+Problema: se o perseguidor andar em LINHA RETA ate o heroi, ele gruda na
+primeira parede entre os dois e fica parado ali. O mapa do Dungeon2D tem
+salas e corredores, entao isso aconteceria o tempo todo.
+
+Solucao: busca em largura (BFS) na grade de celulas, a mesma ideia do
+"hunter" do exercicio do sandbox.
+
+    1. converte "de" e "para" em celulas (toIndices);
+    2. se for a MESMA celula -> devolve "para" (ja esta perto, vai reto);
+    3. BFS comecando no ALVO: uma fila; o alvo tem distancia 0; cada
+       vizinho livre (cima, baixo, esquerda, direita) ainda nao visitado
+       recebe distancia + 1 e entra na fila;
+    4. no fim, distancia[c] = quantos passos faltam da celula c ate o alvo;
+    5. o proximo passo e o vizinho de "de" com distancia uma a MENOS que
+       a de "de". Devolve o centro dessa celula.
+
+Por que a busca comeca no alvo e nao no inimigo? Assim nao preciso
+guardar "de onde vim" (pais) e refazer o caminho de tras para frente:
+basta olhar os 4 vizinhos e pegar o que esta mais perto do alvo.
+
+Por que so 4 vizinhos (sem diagonal)? Na diagonal o inimigo cortaria a
+quina da parede, e a caixa dele (48 x 48) bateria nela.
+
+Se nao existe caminho (alvo numa area fechada), devolve "para": o
+inimigo tenta ir reto. Com o Dungeon2D isso nao acontece, porque ele
+garante que todas as salas estao ligadas.
+
+Custo: o mapa tem 510 celulas. Uma BFS por inimigo por quadro, com ~10
+inimigos a 60 quadros por segundo, sao ~300 mil celulas visitadas por
+segundo. E pouco para o processador.
+
+
+10. COMO FOI TESTADO
 -------------------
 Testes de unidade (fora do repositorio):
   - o mapa tem 30 x 17;
@@ -208,4 +244,8 @@ Testes de unidade (fora do repositorio):
   - sementes 1 a 50: de 3 a 6 espinhos, em celulas livres diferentes,
     a pelo menos 3 celulas do heroi;
   - nascimento de inimigo: celula livre a pelo menos 5 celulas; num mapa
-    pequeno sem celula tao longe, devolve a mais distante.
+    pequeno sem celula tao longe, devolve a mais distante;
+  - caminho num mapa em "U": com o alvo logo abaixo, atras de uma
+    parede, o passo vai para o LADO (o unico caminho); cada passo e uma
+    celula ortogonal; seguindo os passos chega ao alvo em exatamente 10;
+  - mesma celula -> devolve o proprio alvo; sem caminho -> devolve o alvo.

@@ -18,7 +18,8 @@
  * The arena is a Dungeon2D rasterized into a TileMap. It answers the
  * questions the game asks about the scenery: is this box inside a wall? Where
  * does a body end up after one step, without crossing walls? How hard does the
- * wind push here? Where can an enemy appear?
+ * wind push here? Where can an enemy appear? Which way around the walls
+ * leads to the hero?
  *
  * The arena knows nothing about SFML: it does not draw and reads no input.
  */
@@ -86,6 +87,14 @@ public:
      *          is far enough, returns the farthest cell drawn.
      */
     [[nodiscard]] Vector2D randomCellAwayFrom(const Vector2D& from, float minTiles) const;
+
+    /**
+     * @brief Next point to walk to, on a shortest path of free cells from
+     *        @p from to @p to (breadth-first search, 4 neighbours).
+     * @return The centre of the next cell on the path; @p to itself when both
+     *         points are in the same cell or no path exists.
+     */
+    [[nodiscard]] Vector2D nextStepToward(const Vector2D& from, const Vector2D& to) const;
 
 private:
     void placeWindZones(const std::vector<Rect>& rooms, std::mt19937& rng);
