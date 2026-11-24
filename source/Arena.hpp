@@ -1,22 +1,37 @@
 #ifndef GAME_ARENA_HPP
 #define GAME_ARENA_HPP
 
+#include <random>
+#include <vector>
+
 #include "Global.hpp"
 #include "Vector2D.hpp"
+#include "Dungeon2D.hpp"
 #include "Collision2D.hpp"
 #include "Entity.hpp"
 #include "TileMap.hpp"
 
 /**
  * @file Arena.hpp
- * @brief The playing field: the tile map and the walls.
+ * @brief The playing field: tile map, walls, wind zones, spikes and spawn cells.
  *
  * The arena is a Dungeon2D rasterized into a TileMap. It answers the
  * questions the game asks about the scenery: is this box inside a wall? Where
- * does a body end up after one step, without crossing walls?
+ * does a body end up after one step, without crossing walls? How hard does the
+ * wind push here? Where can an enemy appear?
  *
  * The arena knows nothing about SFML: it does not draw and reads no input.
  */
+/**
+ * @brief A strip of free cells where the wind pushes every body.
+ * @details `cells` is in tile units, corners included (like Dungeon2D rooms).
+ *          `acceleration` points along one axis, in pixels per second squared.
+ */
+struct WindZone {
+    Rect     cells;
+    Vector2D acceleration;
+};
+
 class Arena {
 public:
     static constexpr int WIDTH_TILES  = 30;   ///< 30 x 64 = 1920 px.
@@ -26,11 +41,14 @@ public:
      * @brief Builds a new arena from a seed.
      * @details Generates a 30 x 17 Dungeon2D. While fewer than 40% of the
      *          cells are free, tries the next seed (seed+1, seed+2, ...).
-     *          Then chooses the hero's start cell.
+     *          Then chooses the hero's start cell, 2 to 4 wind zones (each a
+     *          strip 2 tiles thick across a different room, blowing along the
+     *          strip) and 3 to 6 spikes at least 3 tiles from the hero start.
      */
     void generate(unsigned seed);
 
-    /// Uses an already built map (for example, loaded from a CSV).
+    /// Uses an already built map (for example, loaded from a CSV), with no
+    /// wind zones and no spikes.
     void loadMap(const TileMap& map);
 
     [[nodiscard]] const TileMap& map() const noexcept;
@@ -54,9 +72,29 @@ public:
      */
     bool moveBody(Entity& entity, float dt) const;
 
+    [[nodiscard]] const std::vector<WindZone>& windZones() const noexcept;
+
+    /// Sum of the accelerations of the wind zones whose cells contain the point.
+    [[nodiscard]] Vector2D windAt(const Vector2D& world) const;
+
+    /// Centres of the spike cells.
+    [[nodiscard]] const std::vector<Vector2D>& spikes() const noexcept;
+
+    /**
+     * @brief Centre of a random free cell at least @p minTiles tiles from @p from.
+     * @details Draws with TileMap::randomEmptyCell up to 100 times. If no draw
+     *          is far enough, returns the farthest cell drawn.
+     */
+    [[nodiscard]] Vector2D randomCellAwayFrom(const Vector2D& from, float minTiles) const;
+
 private:
-    TileMap  m_map;
-    Vector2D m_heroStart;
+    void placeWindZones(const std::vector<Rect>& rooms, std::mt19937& rng);
+    void placeSpikes(std::mt19937& rng);
+
+    TileMap               m_map;
+    Vector2D              m_heroStart;
+    std::vector<WindZone> m_windZones;
+    std::vector<Vector2D> m_spikes;
 };
 
 #endif // GAME_ARENA_HPP

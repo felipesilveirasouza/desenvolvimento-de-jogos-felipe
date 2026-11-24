@@ -1,11 +1,37 @@
 #include "Arena.hpp"
 
-#include "Dungeon2D.hpp"
+#include <algorithm>
 
 namespace {
 
 /// Minimum share of free cells, in percent, for a map to be playable.
 constexpr int MIN_FREE_PERCENT = 40;
+
+constexpr int   MIN_WIND_ZONES    = 2;
+constexpr int   MAX_WIND_ZONES    = 4;
+constexpr int   WIND_STRIP_TILES  = 2;        ///< Thickness of a wind strip.
+constexpr float WIND_ACCELERATION = 500.0f;   ///< Pixels per second squared.
+
+constexpr int   MIN_SPIKES          = 3;
+constexpr int   MAX_SPIKES          = 6;
+constexpr float SPIKE_SAFE_DISTANCE = 3.0f;   ///< Tiles from the hero start.
+
+constexpr int   SPAWN_TRIES = 100;
+
+/// Uniform integer in [lo, hi].
+[[nodiscard]] int randomInt(std::mt19937& rng, int lo, int hi) {
+    return std::uniform_int_distribution<int>(lo, hi)(rng);
+}
+
+/// Collects the room of every leaf of the BSP tree.
+void collectRooms(const BSPNode& node, std::vector<Rect>& rooms) {
+    if (node.isLeaf()) {
+        rooms.push_back(node.room);
+        return;
+    }
+    collectRooms(*node.left, rooms);
+    collectRooms(*node.right, rooms);
+}
 
 } // namespace
 
@@ -23,11 +49,15 @@ bool Arena::isPlayable(const TileMap& map) {
 }
 
 void Arena::generate(unsigned seed) {
-    for (unsigned s = seed; ; ++s) {
+    std::vector<Rect> rooms;
+    unsigned usedSeed = seed;
+    for (;; ++usedSeed) {
         Dungeon2D dungeon(WIDTH_TILES, HEIGHT_TILES);
-        dungeon.generate(s);
+        dungeon.generate(usedSeed);
         m_map.loadFromDungeon(dungeon);
         if (isPlayable(m_map)) {
+            rooms.clear();
+            collectRooms(*dungeon.root, rooms);
             break;
         }
     }
@@ -35,6 +65,11 @@ void Arena::generate(unsigned seed) {
     int col = 0, row = 0;
     m_map.randomEmptyCell(col, row);
     m_heroStart = m_map.toWorld(col, row);
+
+    // Wind and spikes come from the seed, so the same map gets the same zones.
+    std::mt19937 rng(usedSeed);
+    placeWindZones(rooms, rng);
+    placeSpikes(rng);
 }
 
 void Arena::loadMap(const TileMap& map) {
@@ -42,6 +77,56 @@ void Arena::loadMap(const TileMap& map) {
     int col = 0, row = 0;
     m_map.randomEmptyCell(col, row);
     m_heroStart = m_map.toWorld(col, row);
+    m_windZones.clear();
+    m_spikes.clear();
+}
+
+void Arena::placeWindZones(const std::vector<Rect>& rooms, std::mt19937& rng) {
+    m_windZones.clear();
+    if (rooms.empty()) {
+        return;
+    }
+    std::vector<Rect> shuffled = rooms;
+    std::shuffle(shuffled.begin(), shuffled.end(), rng);
+
+    const int count = randomInt(rng, MIN_WIND_ZONES, MAX_WIND_ZONES);
+    for (int i = 0; i < count; ++i) {
+        // One zone per room; only a map with fewer rooms than zones reuses one.
+        const Rect& room = shuffled[static_cast<std::size_t>(i) % shuffled.size()];
+        const float sign = randomInt(rng, 0, 1) == 0 ? 1.0f : -1.0f;
+
+        WindZone zone;
+        if (randomInt(rng, 0, 1) == 0) {
+            // Horizontal strip across the room, wind blowing along X.
+            const int top = randomInt(rng, room.top, room.bottom - WIND_STRIP_TILES + 1);
+            zone.cells = Rect{ room.left, top, room.right, top + WIND_STRIP_TILES - 1 };
+            zone.acceleration = Vector2D(sign * WIND_ACCELERATION, 0.0f);
+        } else {
+            // Vertical strip down the room, wind blowing along Y.
+            const int left = randomInt(rng, room.left, room.right - WIND_STRIP_TILES + 1);
+            zone.cells = Rect{ left, room.top, left + WIND_STRIP_TILES - 1, room.bottom };
+            zone.acceleration = Vector2D(0.0f, sign * WIND_ACCELERATION);
+        }
+        m_windZones.push_back(zone);
+    }
+}
+
+void Arena::placeSpikes(std::mt19937& rng) {
+    std::vector<Vector2D> candidates;
+    for (int row = 0; row < m_map.height(); ++row) {
+        for (int col = 0; col < m_map.width(); ++col) {
+            const Vector2D centre = m_map.toWorld(col, row);
+            if (!m_map.isWall(col, row)
+                && (centre - m_heroStart).length() >= SPIKE_SAFE_DISTANCE * TILE_SIZE) {
+                candidates.push_back(centre);
+            }
+        }
+    }
+    std::shuffle(candidates.begin(), candidates.end(), rng);
+
+    const int wanted = randomInt(rng, MIN_SPIKES, MAX_SPIKES);
+    const std::size_t count = std::min(candidates.size(), static_cast<std::size_t>(wanted));
+    m_spikes.assign(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(count));
 }
 
 const TileMap& Arena::map() const noexcept {
@@ -95,4 +180,47 @@ bool Arena::moveBody(Entity& entity, float dt) const {
         hitWall = true;
     }
     return hitWall;
+}
+
+const std::vector<WindZone>& Arena::windZones() const noexcept {
+    return m_windZones;
+}
+
+Vector2D Arena::windAt(const Vector2D& world) const {
+    int col = 0, row = 0;
+    m_map.toIndices(world, col, row);
+
+    Vector2D total;
+    for (const WindZone& zone : m_windZones) {
+        if (col >= zone.cells.left && col <= zone.cells.right
+            && row >= zone.cells.top && row <= zone.cells.bottom) {
+            total += zone.acceleration;
+        }
+    }
+    return total;
+}
+
+const std::vector<Vector2D>& Arena::spikes() const noexcept {
+    return m_spikes;
+}
+
+Vector2D Arena::randomCellAwayFrom(const Vector2D& from, float minTiles) const {
+    const float minDistance = minTiles * TILE_SIZE;
+    Vector2D farthest;
+    float farthestDistance = -1.0f;
+
+    for (int i = 0; i < SPAWN_TRIES; ++i) {
+        int col = 0, row = 0;
+        m_map.randomEmptyCell(col, row);
+        const Vector2D centre = m_map.toWorld(col, row);
+        const float distance = (centre - from).length();
+        if (distance >= minDistance) {
+            return centre;
+        }
+        if (distance > farthestDistance) {
+            farthest = centre;
+            farthestDistance = distance;
+        }
+    }
+    return farthest;   // no draw was far enough: the best one found
 }

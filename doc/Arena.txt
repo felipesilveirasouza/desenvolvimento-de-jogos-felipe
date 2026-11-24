@@ -12,6 +12,9 @@ O "cenario" do jogo. A Arena junta o Dungeon2D (fase 3) e o TileMap
 (fase 3) e responde as perguntas que o jogo faz sobre o mapa:
   - essa caixa esta dentro de uma parede?
   - depois de um passo de fisica, onde o corpo para sem atravessar parede?
+  - quanto o vento empurra neste ponto?
+  - onde estao os espinhos?
+  - onde um inimigo pode aparecer, longe do heroi?
 
 Ela NAO conhece SFML: nao desenha nada e nao le teclado. Por isso pode ser
 testada sem abrir janela.
@@ -26,7 +29,13 @@ testada sem abrir janela.
         Vector2D heroStart() const;
         bool overlapsWall(const AABB& box) const;
         bool moveBody(Entity& entity, float dt) const;
+        const std::vector<WindZone>& windZones() const;
+        Vector2D windAt(const Vector2D& world) const;
+        const std::vector<Vector2D>& spikes() const;
+        Vector2D randomCellAwayFrom(const Vector2D& from, float minTiles) const;
     };
+
+    struct WindZone { Rect cells; Vector2D acceleration; };
 
 
 2. generate(seed): MAPA 30 x 17 COM PELO MENOS 40% LIVRE
@@ -60,12 +69,14 @@ protege o jogo se alguem mudar o gerador.
 
 Depois do mapa, sorteia a celula onde o heroi comeca, com
 TileMap::randomEmptyCell, e guarda o CENTRO dela (TileMap::toWorld).
+Por fim coloca as zonas de vento e os espinhos (secoes 6 e 7), usando um
+std::mt19937 criado com a MESMA semente do mapa.
 
 
 3. loadMap(map)
 ---------------
 Usa um mapa ja pronto (por exemplo, lido de um CSV com TileMap::loadCSV)
-em vez de gerar um. Serve para testar com mapas pequenos desenhados a mao,
+em vez de gerar um. Nesse caso nao ha vento nem espinhos. Serve para testar com mapas pequenos desenhados a mao,
 onde eu sei exatamente onde estao as paredes.
 
 
@@ -113,7 +124,70 @@ encosta exatamente na parede. Pode sobrar um vao de ate velocidade * dt
 (4 px a 240 px/s e 60 quadros por segundo). Na tela isso nao aparece.
 
 
-6. COMO FOI TESTADO
+6. ZONAS DE VENTO (o "detalhe de fisica" do PDF)
+------------------------------------------------
+Uma zona de vento e uma faixa de celulas livres onde o vento empurra
+todo corpo que estiver dentro dela (heroi, inimigo ou tiro).
+
+    struct WindZone {
+        Rect     cells;          // em celulas, cantos incluidos (como as salas)
+        Vector2D acceleration;   // pixels por segundo ao quadrado
+    };
+
+Como sao escolhidas, em generate():
+  1. pega as salas das folhas da arvore BSP do Dungeon2D (collectRooms,
+     recursivo: folha -> guarda a sala; no interno -> desce nos dois
+     filhos) e embaralha;
+  2. sorteia quantas zonas: de 2 a 4;
+  3. cada zona fica numa sala diferente. Sorteia se a faixa e
+     HORIZONTAL (2 linhas de altura, atravessando a sala de lado a lado,
+     vento soprando em X) ou VERTICAL (2 colunas, vento em Y), e o
+     sentido (+ ou -). A forca e sempre 500 px/s^2.
+
+Como a faixa fica DENTRO de uma sala, todas as celulas sao livres. O
+vento sopra AO LONGO da faixa, como um corredor de ar.
+
+windAt(ponto): descobre a celula do ponto e soma a aceleracao de todas
+as zonas que contem essa celula. Fora de qualquer zona devolve (0, 0).
+
+O jogo (GameWorld) soma esse vetor na aceleracao do corpo antes do
+integrate(). Ou seja: o vento e uma FORCA, nao um teletransporte. O
+RigidBody2D da fase 2 faz o resto (velocidade muda aos poucos, o tiro faz
+curva).
+
+
+7. ESPINHOS
+-----------
+Armadilhas fixas no chao. Em generate():
+  1. lista todas as celulas livres cujo centro esta a pelo menos 3
+     celulas (3 * 64 px) do inicio do heroi. Assim o jogador nunca nasce
+     em cima de um espinho;
+  2. embaralha a lista com o mesmo gerador da semente;
+  3. sorteia quantos: de 3 a 6, e pega os primeiros da lista.
+
+Como a lista nao tem repeticao, dois espinhos nunca ficam na mesma
+celula. A Arena so guarda as posicoes (centros das celulas); quem cria os
+objetos e tira vida e o GameWorld.
+
+
+8. randomCellAwayFrom(de, minimoEmCelulas): ONDE O INIMIGO NASCE
+---------------------------------------------------------------
+Regra da spec: inimigos aparecem a pelo menos 5 celulas do heroi, para o
+jogador nao levar dano sem chance de reagir.
+
+    repete ate 100 vezes:
+        randomEmptyCell -> centro da celula
+        se distancia >= minimo * 64 -> devolve
+        senao, guarda se for a mais longe ate agora
+    devolve a mais longe encontrada
+
+Usa o randomEmptyCell do TileMap (fase 3), como planejado no desenho do
+jogo. O limite de 100 tentativas garante que a funcao sempre termina: num
+mapa onde nenhuma celula esta longe o bastante, ela devolve a melhor que
+achou em vez de travar o jogo num laco infinito.
+
+
+9. COMO FOI TESTADO
 -------------------
 Testes de unidade (fora do repositorio):
   - o mapa tem 30 x 17;
@@ -126,4 +200,12 @@ Testes de unidade (fora do repositorio):
     mapa e encostando exatamente na borda;
   - empurrar contra a parede por 2 s: nunca entra, velocidade zera;
   - diagonal contra a parede: escorrega no outro eixo;
-  - sem parede: anda velocidade * dt e integra a aceleracao.
+  - sem parede: anda velocidade * dt e integra a aceleracao;
+  - sementes 1 a 50: de 2 a 4 zonas de vento, todas em celulas livres,
+    cada uma soprando em UM eixo so;
+  - windAt dentro da zona = aceleracao da zona (em qualquer ponto da
+    celula); fora de todas = zero;
+  - sementes 1 a 50: de 3 a 6 espinhos, em celulas livres diferentes,
+    a pelo menos 3 celulas do heroi;
+  - nascimento de inimigo: celula livre a pelo menos 5 celulas; num mapa
+    pequeno sem celula tao longe, devolve a mais distante.
