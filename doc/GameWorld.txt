@@ -70,7 +70,8 @@ importa porque o CollisionManager guarda PONTEIROS para eles.
 3. startMatch, startScene e spawn
 ---------------------------------
 startMatch(seed): gera a arena (Arena::generate), poe o heroi no inicio
-sorteado pela arena, 3 vidas, 0 pontos, e ja cria a onda 1 (secao 12).
+sorteado pela arena, 3 vidas, 0 pontos, cria um ator Spike em cada
+espinho da arena (secao 13) e ja cria a onda 1 (secao 12).
 
 startScene(arena, posicao): usa uma arena pronta e poe so o heroi, na
 posicao pedida. Sem espinhos e sem ondas (wave() = 0). Serve para os
@@ -222,6 +223,9 @@ GameWorld acha os dois atores pelo id e aplica a regra:
     tiro do heroi + atirador      -> os dois ficam inativos, +20 pontos
     heroi + perseguidor           -> damageHero()
     heroi + tiro inimigo          -> damageHero(); o tiro fica inativo
+    heroi + espinho               -> damageHero(); o espinho fica
+    heroi + pocao                 -> vidas = min(vidas + 1, 5); a pocao
+                                     fica inativa
     qualquer outro par            -> nada
 
 O tiro inimigo some mesmo se o heroi estiver invulneravel: ele "gastou"
@@ -309,7 +313,7 @@ No fim de cada passo (updateWave):
     senao (onda limpa):
         pontos + 50
         se era a onda 5 -> Victory (na hora, sem esperar)
-        senao           -> espera 2 s
+        senao           -> espera 2 s e cria 1 pocao (secao 13)
 
 Por que o bonus conta uma vez so? Porque depois da onda limpa o jogo
 fica "esperando" (m_nextWaveIn > 0) e nao volta a contar inimigos ate a
@@ -320,7 +324,35 @@ Derrota: vidas em 0 -> Defeat (secao 4, passo 8). Vitoria e derrota
 sao so o ESTADO; quem mostra a tela de fim e o main.cpp.
 
 
-13. COMO FOI TESTADO
+13. ESPINHOS E POCOES
+--------------------
+Espinho (armadilha): a Arena escolhe as celulas (3 a 6, a pelo menos 3
+celulas do inicio do heroi). O startMatch cria um ator Spike no centro
+de cada uma. O espinho nao anda e nunca some.
+
+Encostar no espinho chama o mesmo damageHero() do perseguidor. Entao a
+invulnerabilidade de 1,0 s vale aqui tambem: ficar parado em cima do
+espinho tira 1 vida por segundo, nao 1 por quadro.
+
+Pocao (recompensa): quando uma onda 1 a 4 e limpa, nasce 1 pocao numa
+celula livre (Arena::randomCellAwayFrom). Escolhi uma celula a pelo
+menos 3 celulas do heroi: se ela nascesse em cima dele, seria pega no
+mesmo quadro e o jogador nem a veria. Na onda 5 nao nasce pocao: a
+partida acabou.
+
+Pegar a pocao:
+
+    vidas = min(vidas + 1, 5)
+    pocao.active = false
+
+Com 5 vidas o min segura em 5, e a pocao some do mesmo jeito (a spec
+pede isso: nao fica uma pocao "inutil" parada no mapa). Pocao nao
+depende de invulnerabilidade: ela e cura, nao dano.
+
+Uma pocao que o jogador nao pegou continua no mapa nas ondas seguintes.
+
+
+14. COMO FOI TESTADO
 --------------------
 Testes de unidade (fora do repositorio), passo fixo de 1/60 s, em mapas
 CSV feitos a mao (sala aberta 24 x 9) ou gerados por semente:
@@ -371,6 +403,17 @@ CSV feitos a mao (sala aberta 24 x 9) ou gerados por semente:
     inimigos; em 2,1 s onda 2 com 5 inimigos; pontos continuam 50;
   - limpar a onda 5: Victory na hora, 250 pontos (5 x 50); 3 s
     depois continua onda 5, 250 pontos e sem inimigos.
+  - startMatch (sementes 1 a 10): um Spike para cada espinho da arena,
+    cada um no centro de uma celula de espinho;
+  - parado em cima de um espinho: 3 -> 2 vidas, invulneravel, o
+    espinho continua; em 0,85 s ainda 2; em 1,25 s ja 1;
+  - limpar a onda 1: exatamente 1 pocao, no centro de uma celula
+    livre; quando a onda 2 comeca continua 1;
+  - ondas 1 a 4 limpas: 4 pocoes; limpar a onda 5: Victory e
+    continuam 4 (nenhuma nova);
+  - pocao com 3 vidas: 4 vidas e a pocao some;
+  - duas pocoes com 3 vidas: 5; mais uma com 5 vidas: continua 5 e a
+    pocao some.
   Nos testes de onda, "matar" e so marcar os inimigos como inativos
   (sem pontos de abate), e o heroi fica numa celula sem vento e longe
   dos espinhos, para nao derivar enquanto espera.

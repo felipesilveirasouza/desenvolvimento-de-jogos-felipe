@@ -46,7 +46,7 @@ enum class MatchStatus { Playing, Victory, Defeat };
 class GameWorld {
 public:
     /// New match: new arena from @p seed, hero at its start cell, 3 lives,
-    /// 0 points, wave 1 already spawned.
+    /// 0 points, one spike actor per arena spike, wave 1 already spawned.
     void startMatch(unsigned seed);
 
     /**

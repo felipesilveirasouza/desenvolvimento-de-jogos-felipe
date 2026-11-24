@@ -6,6 +6,7 @@
 namespace {
 
 constexpr int   START_LIVES   = 3;
+constexpr int   MAX_LIVES     = 5;
 constexpr float INVULNERABLE_TIME = 1.0f;   ///< Seconds without damage after a hit.
 constexpr float HERO_SPEED    = 240.0f;   ///< Pixels per second.
 constexpr float STEERING_GAIN = 12.0f;    ///< 1 / seconds: how fast velocity follows the input.
@@ -27,6 +28,7 @@ constexpr int   LAST_WAVE       = 5;
 constexpr int   WAVE_POINTS     = 50;
 constexpr float WAVE_DELAY      = 2.0f;   ///< Seconds between a cleared wave and the next.
 constexpr float SPAWN_DISTANCE  = 5.0f;   ///< Tiles: enemies appear at least this far from the hero.
+constexpr float POTION_DISTANCE = 3.0f;   ///< Tiles: a new potion is not picked up at once.
 
 /// Half side of the box of each kind, in pixels.
 [[nodiscard]] float halfExtentFor(ActorKind kind) {
@@ -71,6 +73,9 @@ void steer(Actor& actor, const Vector2D& desired) {
 void GameWorld::startMatch(unsigned seed) {
     m_arena.generate(seed);
     begin(m_arena.heroStart());
+    for (const Vector2D& cell : m_arena.spikes()) {
+        spawn(ActorKind::Spike, cell);
+    }
     m_wave = 1;
     spawnWave();
 }
@@ -246,13 +251,18 @@ bool GameWorld::resolve(Actor& a, Actor& b) {
         m_score += (b.kind == ActorKind::Chaser) ? CHASER_POINTS : SHOOTER_POINTS;
         return true;
     }
-    if (a.kind == ActorKind::Hero && b.kind == ActorKind::Chaser) {
-        damageHero();
+    if (a.kind == ActorKind::Hero && (b.kind == ActorKind::Chaser || b.kind == ActorKind::Spike)) {
+        damageHero();   // the chaser and the spike stay
         return true;
     }
     if (a.kind == ActorKind::Hero && b.kind == ActorKind::EnemyShot) {
         damageHero();
         b.active = false;   // the shot is spent even if the hero is invulnerable
+        return true;
+    }
+    if (a.kind == ActorKind::Hero && b.kind == ActorKind::Potion) {
+        m_lives  = std::min(m_lives + 1, MAX_LIVES);
+        b.active = false;   // consumed even at 5 lives
         return true;
     }
     return false;
@@ -310,6 +320,7 @@ void GameWorld::updateWave(float dt) {
         return;
     }
     m_nextWaveIn = WAVE_DELAY;
+    spawn(ActorKind::Potion, m_arena.randomCellAwayFrom(m_hero->body.position, POTION_DISTANCE));
 }
 
 void GameWorld::sweep() {
