@@ -1,0 +1,112 @@
+COLLISIONMANAGER - COMO FOI FEITA A IMPLEMENTACAO
+=================================================
+
+Arquivos: source/CollisionManager.hpp e source/CollisionManager.cpp.
+Depende de Global (EntityId) e Entity (que traz o AABB do Collision2D).
+Classe NOVA do projeto final (sugestao do professor no PDF: um "gerente
+de colisao").
+
+
+1. O QUE E
+----------
+O "gerente de colisao" do jogo. Ele guarda a lista de todas as coisas
+que podem colidir (heroi, inimigos, tiros, itens) e, uma vez por quadro,
+responde a pergunta: "quais pares estao se tocando agora?".
+
+O jogo (GameWorld) recebe essa lista de pares e decide o que fazer com
+cada um (tiro mata inimigo, inimigo tira vida, heroi pega pocao...).
+Assim toda interacao e tratada em UM lugar so.
+
+    struct CollisionPair { EntityId first; EntityId second; };
+
+    class CollisionManager {
+        void add(Entity& entity);         // registra pelo id
+        void remove(EntityId id);         // esquece pelo id
+        void clear();                     // esquece todos
+        size_t size() const;              // quantos estao registrados
+        std::vector<CollisionPair> findCollisions() const;
+    };
+
+
+2. FASE LARGA x FASE ESTREITA
+-----------------------------
+O Collision2D (fase 2) faz a FASE ESTREITA: dadas DUAS caixas, elas se
+sobrepoem? (AABB::intersects).
+
+O CollisionManager faz a FASE LARGA: escolhe QUAIS duplas testar.
+Aqui a escolha e a mais simples possivel: testa todo mundo contra todo
+mundo. Isso custa n*(n-1)/2 testes. Com no maximo uns 40 objetos na tela
+sao ~780 testes de caixa por quadro, o que e nada para o processador.
+Por isso nao vale a pena uma grade espacial ou quadtree aqui.
+
+
+3. POR QUE GUARDA PONTEIROS (Entity*)
+-------------------------------------
+O gerente NAO e dono das entidades. Ele guarda um ponteiro para cada uma:
+
+    std::vector<Entity*> m_entities;
+
+Vantagem: quando o heroi anda, o gerente ja "ve" a posicao nova, porque
+le direto do objeto original. Se guardasse uma COPIA, teria que ser
+atualizado a cada quadro.
+
+Cuidado (regra para quem usa): antes de destruir uma entidade, tem que
+chamar remove(id). Senao sobra um ponteiro para memoria liberada. No
+GameWorld isso e feito numa "varredura" no fim do quadro.
+
+
+4. add(): UM REGISTRO POR ID
+----------------------------
+Se o id ja esta na lista, o ponteiro antigo e TROCADO pelo novo, na mesma
+posicao. Se nao esta, vai para o fim da lista. Assim nunca existem duas
+entradas com o mesmo id (o que geraria pares repetidos).
+
+    for (Entity*& registered : m_entities)
+        if (registered->id == entity.id) { registered = &entity; return; }
+    m_entities.push_back(&entity);
+
+
+5. remove(): ERASE-REMOVE
+-------------------------
+Usa o idioma classico do C++:
+
+    m_entities.erase(std::remove_if(..., [id](e){ return e->id == id; }),
+                     m_entities.end());
+
+remove_if empurra para o fim os elementos que devem sair e erase corta o
+fim do vetor. Se o id nao existe, nada acontece.
+
+
+6. findCollisions(): CADA PAR UMA VEZ SO
+----------------------------------------
+Dois lacos, e o de dentro comeca em i + 1:
+
+    for i = 0 .. n-1
+        se a = m_entities[i] esta inativa -> pula
+        for j = i+1 .. n-1
+            se b esta ativa e as caixas se tocam -> par (a.id, b.id)
+
+Por que j = i + 1?
+  - nunca testa um objeto com ele mesmo (par (a,a));
+  - o par (a,b) aparece quando i=a, j=b. Quando i=b, o laco de dentro so
+    olha para FRENTE, entao (b,a) nunca aparece.
+Consequencia: no par, "first" e sempre o que foi registrado antes.
+
+Entidades com active == false sao puladas. E assim que um inimigo morto
+no meio do quadro para de colidir na mesma hora, mesmo antes de ser
+removido da lista.
+
+A caixa de "a" (a.bounds()) e calculada uma vez so, fora do laco de
+dentro, porque e a mesma para todos os j.
+
+
+7. COMO FOI TESTADO
+-------------------
+Testes de unidade (fora do repositorio), um para cada criterio:
+  - 3 entidades, 2 encostadas e 1 longe -> exatamente 1 par;
+  - registrar depois -> entra na proxima consulta;
+  - mover uma entidade -> o gerente ve a posicao nova (prova do ponteiro);
+  - remover pelo id -> nenhum par com ela; id desconhecido nao faz nada;
+  - 4 entidades encostadas -> 6 pares, sem (a,a) e sem (b,a) repetindo (a,b);
+  - desativar -> 0 pares; reativar -> volta;
+  - mesmo id registrado de novo -> continua 1 entrada so.
