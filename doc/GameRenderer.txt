@@ -1,0 +1,143 @@
+GAMERENDERER - COMO FOI FEITA A IMPLEMENTACAO
+=============================================
+
+Arquivos: source/GameRenderer.hpp e source/GameRenderer.cpp.
+Depende de SFML (Graphics) e do GameWorld (so leitura).
+Classe NOVA do projeto final.
+
+
+1. O QUE E
+----------
+Tudo o que aparece na tela: o chao e as paredes, as zonas de vento, os
+atores (heroi, inimigos, tiros, espinhos, pocoes), o placar em texto e
+as telas de titulo, pausa, fim de jogo e vitoria.
+
+O GameRenderer NAO muda nenhuma regra do jogo. Ele so le o GameWorld e
+desenha. Quem decide qual tela aparece e o main.cpp.
+
+    enum class Screen { Title, Playing, Paused, GameOver, Victory };
+
+    class GameRenderer {
+        bool load(const std::string& assetDir);
+        void drawWorld(sf::RenderTarget& target, const GameWorld& world);
+        void drawHud(sf::RenderTarget& target, const GameWorld& world);
+        void drawScreen(sf::RenderTarget& target, Screen screen, int score);
+    };
+
+O enum Screen fica aqui porque e o renderer que sabe desenhar cada tela.
+O main.cpp usa o mesmo enum como a sua maquina de estados.
+
+
+2. load(pasta): TEXTURAS E FONTE
+--------------------------------
+Carrega as 10 imagens 64 x 64 (floor, wall, wind, hero, chaser, shooter,
+hero_shot, enemy_shot, spike, potion) e a fonte font.ttf, todas da mesma
+pasta. Uma tabela liga cada textura ao nome do arquivo:
+
+    { &m_floor, "floor.png" }, { &m_wall, "wall.png" }, ...
+
+Se UM arquivo falhar, escreve no stderr
+
+    Missing asset: <pasta>/<arquivo>
+
+e devolve false. O main entao termina com codigo 1. A spec pede isso:
+sem uma imagem o jogo nao tem como funcionar, e o nome do arquivo na
+mensagem diz ao usuario exatamente o que falta.
+
+
+3. drawWorld: MAPA, VENTO E ATORES
+----------------------------------
+O desenho e feito em coordenadas do MUNDO (pixels do mapa, 1920 x 1088).
+Quem escala para a janela 1280 x 720 e a sf::View do main.
+
+Mapa: para cada celula do TileMap, um sprite 64 x 64 de parede ou de
+chao na posicao (coluna * 64, linha * 64). Sao 510 desenhos por quadro,
+pouco para a placa de video.
+
+Vento: a imagem wind.png sopra para a direita (+x). Para cada zona, a
+imagem e girada para o angulo da aceleracao da zona:
+
+    angulo = atan2(acel.y, acel.x) em graus
+
+e desenhada em cada celula da faixa, com a origem no centro da celula
+(assim a rotacao nao tira a imagem do lugar). E a "indicacao visual da
+direcao" pedida pela spec: as setas mostram para onde o vento empurra.
+
+Atores: o Actor e um NPC, e o NPC tem um sf::Sprite publico (fase 4).
+Para cada ator ativo o renderer:
+  1. poe a textura do tipo do ator;
+  2. poe a origem no centro (32, 32);
+  3. copia body.position para o sprite;
+  4. desenha.
+
+A ordem de desenho e por tipo: espinhos e pocoes (no chao) primeiro,
+depois inimigos, tiros e por ultimo o heroi, que nunca fica escondido.
+
+
+4. DETALHES DE CADA ATOR
+------------------------
+Heroi (nave): a imagem aponta para a direita e e girada para a direcao
+do movimento. O GameWorld guarda a direcao em que o heroi atira, mas nao
+a publica; o renderer usa a VELOCIDADE do corpo:
+
+    se |velocidade| > 100 px/s: angulo = atan2(vel.y, vel.x)
+    senao: mantem o ultimo angulo
+
+Por que o limite de 100? O vento empurra o heroi parado a uns 42 px/s, e
+contra uma parede a velocidade zera. Sem o limite a nave giraria sozinha
+nesses casos.
+
+Piscar: enquanto o heroi esta invulneravel (1 s depois de levar dano),
+ele fica visivel 0,1 s e escondido 0,1 s, usando um sf::Clock. O
+jogador ve que nao vai perder outra vida nesse tempo.
+
+Atirador: a arma aponta para a direita. Quando o heroi esta a esquerda,
+o sprite e espelhado (escala -1 em x), para a arma apontar para ele.
+
+
+5. drawHud: O PLACAR EM TEXTO
+-----------------------------
+A spec pede o placar em texto puro: um unico sf::Text, com os simbolos
+como caracteres da fonte (nao imagens):
+
+    "<coracao> 3   <estrela> 120   <caveira> 2/5"
+
+(vidas, pontos, onda atual / total; na tela aparecem os simbolos
+Unicode U+2665, U+2605 e U+2620).
+
+Os simbolos estao no codigo como bytes UTF-8 ("\xE2\x99\xA5" e o
+coracao) e o texto e criado com sf::String::fromUtf8. A fonte DejaVu
+Sans tem os tres simbolos.
+
+O placar e desenhado na view PADRAO da janela (pixels da tela), e
+depois a view do mundo e restaurada. Assim o texto nao encolhe junto com
+o mapa. Tem contorno preto de 2 px para ler bem em cima da parede.
+
+
+6. drawScreen: TITULO, PAUSA, FIM DE JOGO E VITORIA
+---------------------------------------------------
+Cada tela e um retangulo preto semitransparente sobre o jogo, mais
+textos centralizados:
+  - Titulo: "ARENA", o objetivo, os controles e "Enter para jogar";
+  - Pausa: "Pausado" sobre o jogo congelado (fundo mais claro, o jogo
+    continua visivel);
+  - Fim de jogo / Vitoria: o titulo, a pontuacao final e "Enter para
+    jogar de novo".
+Em Playing nao desenha nada.
+
+Centralizar: getLocalBounds() da a largura do texto; a origem vai para
+o meio dele e a posicao para o meio da janela.
+
+
+7. COMO FOI TESTADO
+-------------------
+O desenho nao tem teste de unidade (precisa de janela). Foi verificado:
+  - compila sem nenhum aviso com -Wall -Wextra -Wpedantic;
+  - os 66 testes das regras continuam passando;
+  - arquivo faltando: copiei o jogo e as imagens para uma pasta
+    temporaria, apaguei uma imagem e rodei. O jogo escreveu o nome do
+    arquivo no stderr e terminou com codigo 1;
+  - captura de tela da janela do jogo na tela de titulo e jogando
+    (mapa, vento, espinhos, inimigos e placar);
+  - a partida completa (titulo, pausa, fim de jogo, nova partida) e
+    jogada pelo usuario no teste de aceitacao.
