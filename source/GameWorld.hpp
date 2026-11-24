@@ -46,7 +46,7 @@ enum class MatchStatus { Playing, Victory, Defeat };
 class GameWorld {
 public:
     /// New match: new arena from @p seed, hero at its start cell, 3 lives,
-    /// 0 points, wave 1.
+    /// 0 points, wave 1 already spawned.
     void startMatch(unsigned seed);
 
     /**
@@ -100,6 +100,8 @@ private:
     bool resolve(Actor& a, Actor& b);   ///< One ordered pair; false if no rule.
     void damageHero();
     void sweep();
+    void spawnWave();
+    void updateWave(float dt);
     [[nodiscard]] Actor* find(EntityId id) const;
 
     Arena                               m_arena;
@@ -126,6 +128,7 @@ private:
     int         m_score{0};
     int         m_wave{0};
     float       m_invulnerable{0.0f};   ///< Seconds of invulnerability left.
+    float       m_nextWaveIn{0.0f};     ///< Seconds to the next wave; 0 = not waiting.
     MatchStatus m_status{MatchStatus::Playing};
 };
 

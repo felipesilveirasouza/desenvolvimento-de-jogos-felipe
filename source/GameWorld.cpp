@@ -23,6 +23,11 @@ constexpr float SHOOTER_INTERVAL   = 1.5f;     ///< Seconds between two shots.
 constexpr float ENEMY_SHOT_SPEED   = 320.0f;   ///< Pixels per second.
 constexpr int   SHOOTER_POINTS     = 20;
 
+constexpr int   LAST_WAVE       = 5;
+constexpr int   WAVE_POINTS     = 50;
+constexpr float WAVE_DELAY      = 2.0f;   ///< Seconds between a cleared wave and the next.
+constexpr float SPAWN_DISTANCE  = 5.0f;   ///< Tiles: enemies appear at least this far from the hero.
+
 /// Half side of the box of each kind, in pixels.
 [[nodiscard]] float halfExtentFor(ActorKind kind) {
     switch (kind) {
@@ -67,6 +72,7 @@ void GameWorld::startMatch(unsigned seed) {
     m_arena.generate(seed);
     begin(m_arena.heroStart());
     m_wave = 1;
+    spawnWave();
 }
 
 void GameWorld::startScene(const Arena& arena, const Vector2D& heroPosition) {
@@ -83,6 +89,7 @@ void GameWorld::begin(const Vector2D& heroPosition) {
     m_score  = 0;
     m_status = MatchStatus::Playing;
     m_invulnerable = 0.0f;
+    m_nextWaveIn   = 0.0f;
     m_facing = Vector2D(1.0f, 0.0f);   // before any movement, shots go right
     m_hero   = &spawn(ActorKind::Hero, heroPosition);
 }
@@ -125,7 +132,9 @@ void GameWorld::update(float dt, const PlayerInput& input) {
     sweep();
     if (m_lives <= 0) {
         m_status = MatchStatus::Defeat;
+        return;
     }
+    updateWave(dt);
 }
 
 void GameWorld::updateTimers(float dt) {
@@ -264,6 +273,43 @@ Actor* GameWorld::find(EntityId id) const {
         }
     }
     return nullptr;
+}
+
+void GameWorld::spawnWave() {
+    // Wave n: 2+n chasers and n-1 shooters, each on a free cell far from the hero.
+    const Vector2D heroAt = m_hero->body.position;
+    for (int i = 0; i < 2 + m_wave; ++i) {
+        spawn(ActorKind::Chaser, m_arena.randomCellAwayFrom(heroAt, SPAWN_DISTANCE));
+    }
+    for (int i = 0; i < m_wave - 1; ++i) {
+        spawn(ActorKind::Shooter, m_arena.randomCellAwayFrom(heroAt, SPAWN_DISTANCE));
+    }
+}
+
+void GameWorld::updateWave(float dt) {
+    if (m_wave == 0) {
+        return;   // a scene has no waves
+    }
+    if (m_nextWaveIn > 0.0f) {
+        m_nextWaveIn -= dt;
+        if (m_nextWaveIn <= 0.0f) {
+            ++m_wave;
+            spawnWave();
+        }
+        return;
+    }
+    const bool enemyLeft = std::any_of(m_actors.begin(), m_actors.end(),
+        [](const std::unique_ptr<Actor>& a) { return isEnemy(a->kind); });
+    if (enemyLeft) {
+        return;
+    }
+    // The wave is cleared (checked once: afterwards m_nextWaveIn > 0 or the match is won).
+    m_score += WAVE_POINTS;
+    if (m_wave == LAST_WAVE) {
+        m_status = MatchStatus::Victory;
+        return;
+    }
+    m_nextWaveIn = WAVE_DELAY;
 }
 
 void GameWorld::sweep() {

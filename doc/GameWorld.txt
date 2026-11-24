@@ -70,7 +70,7 @@ importa porque o CollisionManager guarda PONTEIROS para eles.
 3. startMatch, startScene e spawn
 ---------------------------------
 startMatch(seed): gera a arena (Arena::generate), poe o heroi no inicio
-sorteado pela arena, 3 vidas, 0 pontos, onda 1.
+sorteado pela arena, 3 vidas, 0 pontos, e ja cria a onda 1 (secao 12).
 
 startScene(arena, posicao): usa uma arena pronta e poe so o heroi, na
 posicao pedida. Sem espinhos e sem ondas (wave() = 0). Serve para os
@@ -100,7 +100,9 @@ Senao, em ordem:
     6. colisoes: pede os pares ao CollisionManager e aplica a regra de
        cada par (secao 10);
     7. varredura: tira os atores inativos (secao 7);
-    8. vidas em 0 -> estado Defeat. Dai em diante update nao faz nada.
+    8. vidas em 0 -> estado Defeat. Dai em diante update nao faz nada;
+    9. ondas: onda limpa -> bonus, espera de 2 s, proxima onda ou
+       vitoria (secao 12).
 
 Espinhos e pocoes nao andam: nem a entrada nem o vento mexem neles.
 
@@ -286,7 +288,39 @@ atirador continua valida porque os atores estao em unique_ptr (o vetor
 move o ponteiro, nao o ator).
 
 
-12. COMO FOI TESTADO
+12. ONDAS, VITORIA E DERROTA
+----------------------------
+A partida tem 5 ondas. A onda n cria:
+
+    2 + n perseguidores    (onda 1: 3; onda 5: 7)
+    n - 1 atiradores       (onda 1: 0; onda 5: 4)
+
+Cada inimigo nasce em Arena::randomCellAwayFrom(heroi, 5): uma celula
+livre a pelo menos 5 celulas do heroi (distancia entre centros), para o
+jogador nao levar dano sem chance de reagir. A distancia e medida da
+posicao do heroi NA HORA em que a onda nasce.
+
+No fim de cada passo (updateWave):
+
+    se e uma cena (wave = 0)          -> nada
+    se esta esperando a proxima onda  -> desconta dt; quando acaba,
+                                         onda + 1 e cria os inimigos
+    se ainda ha inimigo vivo          -> nada
+    senao (onda limpa):
+        pontos + 50
+        se era a onda 5 -> Victory (na hora, sem esperar)
+        senao           -> espera 2 s
+
+Por que o bonus conta uma vez so? Porque depois da onda limpa o jogo
+fica "esperando" (m_nextWaveIn > 0) e nao volta a contar inimigos ate a
+onda seguinte nascer. Na onda 5 o estado vira Victory e update para de
+rodar.
+
+Derrota: vidas em 0 -> Defeat (secao 4, passo 8). Vitoria e derrota
+sao so o ESTADO; quem mostra a tela de fim e o main.cpp.
+
+
+13. COMO FOI TESTADO
 --------------------
 Testes de unidade (fora do repositorio), passo fixo de 1/60 s, em mapas
 CSV feitos a mao (sala aberta 24 x 9) ou gerados por semente:
@@ -327,4 +361,16 @@ CSV feitos a mao (sala aberta 24 x 9) ou gerados por semente:
     mais perto (110 px/s);
   - atirador a 2 celulas: em 1 s fica mais de 80 px mais longe;
   - tiro inimigo acerta o heroi: 3 -> 2 vidas e o tiro some;
-  - tiro do heroi no atirador: os dois somem, +20 pontos.
+  - tiro do heroi no atirador: os dois somem, +20 pontos;
+  - onda 1: 3 perseguidores e nenhum atirador (sementes 1 a 5);
+  - ondas 1 a 5 em sequencia: 2+n perseguidores e n-1 atiradores
+    (onda 3: 5 e 2);
+  - sementes 1 a 10, ondas 1 a 5: todo inimigo nasce no centro de uma
+    celula livre a pelo menos 5 celulas do heroi;
+  - limpar a onda 1: +50 uma vez; em 1,9 s ainda onda 1 e sem
+    inimigos; em 2,1 s onda 2 com 5 inimigos; pontos continuam 50;
+  - limpar a onda 5: Victory na hora, 250 pontos (5 x 50); 3 s
+    depois continua onda 5, 250 pontos e sem inimigos.
+  Nos testes de onda, "matar" e so marcar os inimigos como inativos
+  (sem pontos de abate), e o heroi fica numa celula sem vento e longe
+  dos espinhos, para nao derivar enquanto espera.
