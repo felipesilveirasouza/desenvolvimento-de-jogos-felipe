@@ -87,13 +87,13 @@ proposito, para os testes montarem cenas.
 Se o estado nao e Playing (vitoria ou derrota), update nao faz nada.
 Senao, em ordem:
 
-    1. cronometros: tempo ate o proximo tiro do heroi e tempo de
-       invulnerabilidade;
+    1. cronometros: tempo ate o proximo tiro do heroi e de cada
+       atirador, e tempo de invulnerabilidade;
     2. zera a aceleracao de todos (as forcas sao refeitas a cada passo);
     3. heroi: calcula a velocidade desejada pela entrada (secao 5) e,
        se o jogador apertou Espaco, tenta atirar (secao 8);
     4. inimigos: cada um pergunta a sua arvore de comportamento o que
-       fazer (secao 9);
+       fazer (secoes 9 e 11);
     5. move todos os atores que andam: soma o vento e chama
        Arena::moveBody (integra e nao deixa entrar em parede); tiro que
        bate em parede fica inativo;
@@ -217,8 +217,13 @@ O CollisionManager devolve os pares que se tocam. Para cada par o
 GameWorld acha os dois atores pelo id e aplica a regra:
 
     tiro do heroi + perseguidor   -> os dois ficam inativos, +10 pontos
+    tiro do heroi + atirador      -> os dois ficam inativos, +20 pontos
     heroi + perseguidor           -> damageHero()
+    heroi + tiro inimigo          -> damageHero(); o tiro fica inativo
     qualquer outro par            -> nada
+
+O tiro inimigo some mesmo se o heroi estiver invulneravel: ele "gastou"
+o impacto. Tiro inimigo nao acerta inimigo, e tiro nao acerta tiro.
 
 O par vem na ordem de registro, entao o mesmo par pode chegar como
 (tiro, perseguidor) ou (perseguidor, tiro). resolve(a, b) so conhece
@@ -242,7 +247,46 @@ secao 4). heroInvulnerable() diz se ainda falta tempo; o desenho usa
 isso para piscar o heroi.
 
 
-11. COMO FOI TESTADO
+11. ATIRADOR (Shooter): MANTER DISTANCIA E ATIRAR
+-------------------------------------------------
+Arvore do atirador:
+
+    Selector(
+        Sequence(Condition("HeroInRange"), Condition("CanShoot"), Action("Shoot")),
+        Sequence(Condition("HeroTooClose"), Action("Retreat")),
+        Sequence(Condition("HeroInRange"), Action("Hold")),
+        Action("Approach"))
+
+Fatos montados a cada passo (d = distancia entre os centros):
+
+    HeroInRange  = d <= 8 * 64      (8 celulas)
+    CanShoot     = cooldown <= 0
+    HeroTooClose = d <  4 * 64      (4 celulas)
+
+O Selector testa de cima para baixo e fica com o primeiro que da certo:
+  1. "Shoot": heroi no alcance e arma pronta. Cria um tiro inimigo no
+     centro do atirador, a 320 px/s na direcao do heroi, e o cooldown
+     volta para 1,5 s. Neste passo o atirador fica parado;
+  2. "Retreat": heroi perto demais. Anda a 110 px/s em linha reta para
+     longe do heroi;
+  3. "Hold": heroi no alcance mas a arma nao esta pronta. Fica parado
+     esperando;
+  4. "Approach": heroi longe. Anda a 110 px/s pelo caminho mais curto
+     (nextStepToward), como o perseguidor.
+
+O resultado: o atirador fica entre 4 e 8 celulas do heroi e atira a
+cada 1,5 s. Ele nasce com cooldown = 1,5, entao o primeiro tiro sai
+1,5 s depois de ele aparecer, e nao no mesmo quadro.
+
+Detalhe de C++: o "Shoot" cria um ator novo DENTRO do laco que percorre
+os atores. Um for (auto& a : m_actors) ficaria invalido quando o vetor
+cresce. Por isso o laco anda por indice ate o tamanho que o vetor tinha
+no inicio. O tiro novo nao e processado como inimigo, e a referencia ao
+atirador continua valida porque os atores estao em unique_ptr (o vetor
+move o ponteiro, nao o ator).
+
+
+12. COMO FOI TESTADO
 --------------------
 Testes de unidade (fora do repositorio), passo fixo de 1/60 s, em mapas
 CSV feitos a mao (sala aberta 24 x 9) ou gerados por semente:
@@ -275,4 +319,12 @@ CSV feitos a mao (sala aberta 24 x 9) ou gerados por semente:
   - dois tiros no mesmo perseguidor no mesmo quadro: +10 uma vez so;
   - dois perseguidores encostando no mesmo quadro: perde 1 vida;
   - vidas chegam a 0: estado Defeat; depois disso 30 passos com setas
-    e Espaco nao mexem em nada (posicoes, atores e vidas iguais).
+    e Espaco nao mexem em nada (posicoes, atores e vidas iguais);
+  - atirador a 6,4 celulas: nenhum tiro em 1,42 s; exatamente 1 em
+    1,58 s, a 320 px/s na direcao do heroi; o segundo so depois de
+    3,0 s;
+  - atirador a 20 celulas: nenhum tiro em 2 s, e chega 180 a 220 px
+    mais perto (110 px/s);
+  - atirador a 2 celulas: em 1 s fica mais de 80 px mais longe;
+  - tiro inimigo acerta o heroi: 3 -> 2 vidas e o tiro some;
+  - tiro do heroi no atirador: os dois somem, +20 pontos.

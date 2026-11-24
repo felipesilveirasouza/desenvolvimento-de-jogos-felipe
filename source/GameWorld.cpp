@@ -1,6 +1,7 @@
 #include "GameWorld.hpp"
 
 #include <algorithm>
+#include <string>
 
 namespace {
 
@@ -15,6 +16,13 @@ constexpr float HERO_FIRE_INTERVAL = 0.25f;    ///< Seconds between two hero sho
 constexpr float CHASER_SPEED  = 150.0f;   ///< Pixels per second.
 constexpr int   CHASER_POINTS = 10;
 
+constexpr float SHOOTER_SPEED      = 110.0f;   ///< Pixels per second.
+constexpr float SHOOTER_RANGE      = 8.0f;     ///< Tiles: fires within this distance.
+constexpr float SHOOTER_TOO_CLOSE  = 4.0f;     ///< Tiles: backs away below this distance.
+constexpr float SHOOTER_INTERVAL   = 1.5f;     ///< Seconds between two shots.
+constexpr float ENEMY_SHOT_SPEED   = 320.0f;   ///< Pixels per second.
+constexpr int   SHOOTER_POINTS     = 20;
+
 /// Half side of the box of each kind, in pixels.
 [[nodiscard]] float halfExtentFor(ActorKind kind) {
     switch (kind) {
@@ -28,6 +36,10 @@ constexpr int   CHASER_POINTS = 10;
 
 [[nodiscard]] bool isShot(ActorKind kind) {
     return kind == ActorKind::HeroShot || kind == ActorKind::EnemyShot;
+}
+
+[[nodiscard]] bool isEnemy(ActorKind kind) {
+    return kind == ActorKind::Chaser || kind == ActorKind::Shooter;
 }
 
 /// Desired velocity of @p speed from @p from toward @p to (zero when already there).
@@ -82,6 +94,9 @@ Actor& GameWorld::spawn(ActorKind kind, const Vector2D& position) {
     actor->body.position = position;
     const float half = halfExtentFor(kind);
     actor->collision.halfExtents = Vector2D(half, half);
+    if (kind == ActorKind::Shooter) {
+        actor->cooldown = SHOOTER_INTERVAL;   // first shot 1.5 s after it appears
+    }
 
     Actor& ref = *actor;
     m_actors.push_back(std::move(actor));
@@ -116,6 +131,11 @@ void GameWorld::update(float dt, const PlayerInput& input) {
 void GameWorld::updateTimers(float dt) {
     m_hero->cooldown = std::max(0.0f, m_hero->cooldown - dt);
     m_invulnerable   = std::max(0.0f, m_invulnerable - dt);
+    for (auto& actor : m_actors) {
+        if (actor->kind == ActorKind::Shooter) {
+            actor->cooldown = std::max(0.0f, actor->cooldown - dt);
+        }
+    }
 }
 
 void GameWorld::steerHero(const PlayerInput& input) {
@@ -139,18 +159,44 @@ void GameWorld::fireHeroShot() {
 
 void GameWorld::steerEnemies() {
     const Vector2D heroAt = m_hero->body.position;
-    const BTContext facts{ { "HeroAlive", m_lives > 0 ? 1 : 0 } };
-    for (auto& actor : m_actors) {
-        if (!actor->active || actor->kind != ActorKind::Chaser) {
+    const BTContext chaserFacts{ { "HeroAlive", m_lives > 0 ? 1 : 0 } };
+
+    // By index: a shooter's "Shoot" adds an actor to the vector. The actors
+    // themselves do not move (unique_ptr), so the reference stays valid.
+    const std::size_t count = m_actors.size();
+    for (std::size_t i = 0; i < count; ++i) {
+        Actor& actor = *m_actors[i];
+        if (!actor.active) {
             continue;
         }
-        Vector2D desired;   // "Stop"
-        if (m_chaserTree.tick(facts) == "Chase") {
-            // Next cell on the shortest path, so walls are walked around.
-            const Vector2D step = m_arena.nextStepToward(actor->body.position, heroAt);
-            desired = toward(actor->body.position, step, CHASER_SPEED);
+        const Vector2D at = actor.body.position;
+        Vector2D desired;   // "Stop" and "Hold"
+
+        if (actor.kind == ActorKind::Chaser) {
+            if (m_chaserTree.tick(chaserFacts) == "Chase") {
+                // Next cell on the shortest path, so walls are walked around.
+                desired = toward(at, m_arena.nextStepToward(at, heroAt), CHASER_SPEED);
+            }
+        } else if (actor.kind == ActorKind::Shooter) {
+            const float distance = (heroAt - at).length();
+            const BTContext facts{
+                { "HeroInRange",  distance <= SHOOTER_RANGE * TILE_SIZE ? 1 : 0 },
+                { "CanShoot",     actor.cooldown <= 0.0f ? 1 : 0 },
+                { "HeroTooClose", distance < SHOOTER_TOO_CLOSE * TILE_SIZE ? 1 : 0 } };
+            const std::string command = m_shooterTree.tick(facts);
+            if (command == "Shoot") {
+                Actor& shot = spawn(ActorKind::EnemyShot, at);
+                shot.body.velocity = toward(at, heroAt, ENEMY_SHOT_SPEED);
+                actor.cooldown = SHOOTER_INTERVAL;
+            } else if (command == "Retreat") {
+                desired = toward(heroAt, at, SHOOTER_SPEED);   // straight away from the hero
+            } else if (command == "Approach") {
+                desired = toward(at, m_arena.nextStepToward(at, heroAt), SHOOTER_SPEED);
+            }
+        } else {
+            continue;
         }
-        steer(*actor, desired);
+        steer(actor, desired);
     }
 }
 
@@ -185,14 +231,19 @@ bool GameWorld::resolve(Actor& a, Actor& b) {
     if (!a.active || !b.active) {
         return true;
     }
-    if (a.kind == ActorKind::HeroShot && b.kind == ActorKind::Chaser) {
+    if (a.kind == ActorKind::HeroShot && isEnemy(b.kind)) {
         a.active = false;
         b.active = false;
-        m_score += CHASER_POINTS;
+        m_score += (b.kind == ActorKind::Chaser) ? CHASER_POINTS : SHOOTER_POINTS;
         return true;
     }
     if (a.kind == ActorKind::Hero && b.kind == ActorKind::Chaser) {
         damageHero();
+        return true;
+    }
+    if (a.kind == ActorKind::Hero && b.kind == ActorKind::EnemyShot) {
+        damageHero();
+        b.active = false;   // the shot is spent even if the hero is invulnerable
         return true;
     }
     return false;

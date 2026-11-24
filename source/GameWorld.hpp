@@ -114,6 +114,14 @@ private:
         Selector(Sequence(Condition("HeroAlive"), Action("Chase")),
                  Action("Stop")) };
 
+    /// Shooter: shoot when in range and ready; back away when too close;
+    /// hold in range; otherwise approach.
+    BehaviorTree m_shooterTree{
+        Selector(Sequence(Condition("HeroInRange"), Condition("CanShoot"), Action("Shoot")),
+                 Sequence(Condition("HeroTooClose"), Action("Retreat")),
+                 Sequence(Condition("HeroInRange"), Action("Hold")),
+                 Action("Approach")) };
+
     int         m_lives{0};
     int         m_score{0};
     int         m_wave{0};
