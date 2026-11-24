@@ -9,6 +9,7 @@
 #include "Vector2D.hpp"
 #include "NPC.hpp"
 #include "Arena.hpp"
+#include "BehaviorTree.hpp"
 #include "CollisionManager.hpp"
 
 /**
@@ -77,6 +78,9 @@ public:
     [[nodiscard]] int         wave() const noexcept;
     [[nodiscard]] MatchStatus status() const noexcept;
 
+    /// True during the 1.0 s after the hero takes damage.
+    [[nodiscard]] bool        heroInvulnerable() const noexcept;
+
     /// @pre startMatch() or startScene() was called.
     [[nodiscard]] Actor&       hero() noexcept;
     [[nodiscard]] const Actor& hero() const noexcept;
@@ -90,8 +94,13 @@ private:
     void updateTimers(float dt);
     void steerHero(const PlayerInput& input);
     void fireHeroShot();
+    void steerEnemies();
     void moveActors(float dt);
+    void handleCollisions();
+    bool resolve(Actor& a, Actor& b);   ///< One ordered pair; false if no rule.
+    void damageHero();
     void sweep();
+    [[nodiscard]] Actor* find(EntityId id) const;
 
     Arena                               m_arena;
     CollisionManager                    m_collisions;
@@ -100,9 +109,15 @@ private:
     EntityId                            m_nextId{INITIAL_ENTITY_ID};
     Vector2D                            m_facing{1.0f, 0.0f};   ///< Last movement direction.
 
+    /// Chaser: chase the hero along the path step while the hero is alive.
+    BehaviorTree m_chaserTree{
+        Selector(Sequence(Condition("HeroAlive"), Action("Chase")),
+                 Action("Stop")) };
+
     int         m_lives{0};
     int         m_score{0};
     int         m_wave{0};
+    float       m_invulnerable{0.0f};   ///< Seconds of invulnerability left.
     MatchStatus m_status{MatchStatus::Playing};
 };
 

@@ -2,7 +2,8 @@ GAMEWORLD - COMO FOI FEITA A IMPLEMENTACAO
 ==========================================
 
 Arquivos: source/GameWorld.hpp e source/GameWorld.cpp.
-Depende de Arena, CollisionManager, NPC (Entity + sprite) e Vector2D.
+Depende de Arena, CollisionManager, BehaviorTree, NPC (Entity + sprite)
+e Vector2D.
 Classe NOVA do projeto final.
 
 
@@ -36,6 +37,7 @@ janela: o teste monta uma cena, chama update() e confere os numeros.
         Actor& spawn(ActorKind kind, const Vector2D& position);
         int lives() const;  int score() const;  int wave() const;
         MatchStatus status() const;
+        bool heroInvulnerable() const;
         Actor& hero();
         const std::vector<std::unique_ptr<Actor>>& actors() const;
         const Arena& arena() const;
@@ -85,14 +87,20 @@ proposito, para os testes montarem cenas.
 Se o estado nao e Playing (vitoria ou derrota), update nao faz nada.
 Senao, em ordem:
 
-    1. cronometros: tempo ate o proximo tiro do heroi;
+    1. cronometros: tempo ate o proximo tiro do heroi e tempo de
+       invulnerabilidade;
     2. zera a aceleracao de todos (as forcas sao refeitas a cada passo);
     3. heroi: calcula a velocidade desejada pela entrada (secao 5) e,
        se o jogador apertou Espaco, tenta atirar (secao 8);
-    4. move todos os atores que andam: soma o vento e chama
+    4. inimigos: cada um pergunta a sua arvore de comportamento o que
+       fazer (secao 9);
+    5. move todos os atores que andam: soma o vento e chama
        Arena::moveBody (integra e nao deixa entrar em parede); tiro que
        bate em parede fica inativo;
-    5. varredura: tira os atores inativos (secao 7).
+    6. colisoes: pede os pares ao CollisionManager e aplica a regra de
+       cada par (secao 10);
+    7. varredura: tira os atores inativos (secao 7);
+    8. vidas em 0 -> estado Defeat. Dai em diante update nao faz nada.
 
 Espinhos e pocoes nao andam: nem a entrada nem o vento mexem neles.
 
@@ -176,8 +184,66 @@ Arena::moveBody devolve true (bateu em parede), o tiro fica inativo e a
 varredura o remove no fim do passo.
 
 
-9. COMO FOI TESTADO
--------------------
+9. PERSEGUIDOR (Chaser) E A ARVORE DE COMPORTAMENTO
+---------------------------------------------------
+O perseguidor usa a BehaviorTree da fase 4:
+
+    Selector(
+        Sequence(Condition("HeroAlive"), Action("Chase")),
+        Action("Stop"))
+
+A cada passo o GameWorld monta o contexto (os "fatos") e chama tick():
+
+    fatos = { HeroAlive = (vidas > 0) }
+
+  - "Chase": pede a Arena o proximo passo do caminho mais curto ate o
+    heroi (Arena::nextStepToward, busca em largura) e acelera na
+    direcao do centro dessa celula a 150 px/s, com o mesmo steering do
+    heroi (secao 5). Assim ele contorna as paredes em vez de grudar
+    nelas;
+  - "Stop": velocidade desejada zero.
+
+A arvore e criada uma vez (membro do GameWorld) e serve para todos os
+perseguidores, porque ela nao guarda estado: a resposta depende so dos
+fatos do passo.
+
+Quando o perseguidor ja esta na mesma celula do heroi, nextStepToward
+devolve a propria posicao do heroi e ele vai reto.
+
+
+10. COLISOES: UMA REGRA POR PAR DE TIPOS
+---------------------------------------
+O CollisionManager devolve os pares que se tocam. Para cada par o
+GameWorld acha os dois atores pelo id e aplica a regra:
+
+    tiro do heroi + perseguidor   -> os dois ficam inativos, +10 pontos
+    heroi + perseguidor           -> damageHero()
+    qualquer outro par            -> nada
+
+O par vem na ordem de registro, entao o mesmo par pode chegar como
+(tiro, perseguidor) ou (perseguidor, tiro). resolve(a, b) so conhece
+uma ordem; se ela nao casa com nenhuma regra, tenta resolve(b, a).
+
+Dois tiros no mesmo inimigo no mesmo quadro: o primeiro par mata o
+inimigo (active = false). No segundo par o inimigo ja esta inativo, e
+resolve ignora qualquer par com algum inativo. Os pontos contam uma vez.
+
+damageHero():
+
+    se invulneravel -> nada
+    senao vidas - 1 e invulneravel por 1,0 s
+
+Duas fontes de dano no mesmo quadro (dois perseguidores encostados):
+a primeira tira a vida e liga a invulnerabilidade; a segunda ja
+encontra o heroi invulneravel. Perde so 1 vida.
+
+O tempo de invulnerabilidade desce no inicio de cada passo (passo 1 da
+secao 4). heroInvulnerable() diz se ainda falta tempo; o desenho usa
+isso para piscar o heroi.
+
+
+11. COMO FOI TESTADO
+--------------------
 Testes de unidade (fora do repositorio), passo fixo de 1/60 s, em mapas
 CSV feitos a mao (sala aberta 24 x 9) ou gerados por semente:
   - startMatch: 3 vidas, 0 pontos, onda 1, Playing, heroi com
@@ -198,4 +264,15 @@ CSV feitos a mao (sala aberta 24 x 9) ou gerados por semente:
     de 30;
   - tiro atravessando cada zona de vento (sementes 1 a 10): depois de
     6 passos ganhou 500 * 6/60 = 50 px/s no sentido do vento, sem perder
-    os 600 px/s na direcao em que voava.
+    os 600 px/s na direcao em que voava;
+  - perseguidor a 12 celulas: em 1 s chega entre 120 e 150 px mais
+    perto (150 px/s menos o tempo de acelerar);
+  - mapa em "U" (parede entre os dois): o perseguidor contorna e
+    alcanca o heroi;
+  - tiro do heroi no perseguidor: os dois somem, +10 pontos;
+  - encostar: 3 -> 2 vidas, invulneravel; em 0,85 s ainda 2; em
+    1,25 s ja 1;
+  - dois tiros no mesmo perseguidor no mesmo quadro: +10 uma vez so;
+  - dois perseguidores encostando no mesmo quadro: perde 1 vida;
+  - vidas chegam a 0: estado Defeat; depois disso 30 passos com setas
+    e Espaco nao mexem em nada (posicoes, atores e vidas iguais).
