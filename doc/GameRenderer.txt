@@ -77,15 +77,17 @@ depois inimigos, tiros e por ultimo o heroi, que nunca fica escondido.
 4. DETALHES DE CADA ATOR
 ------------------------
 Heroi (nave): a imagem aponta para a direita e e girada para a direcao
-do movimento. O GameWorld guarda a direcao em que o heroi atira, mas nao
-a publica; o renderer usa a VELOCIDADE do corpo:
+em que o heroi esta virado, world.heroFacing() (a ultima seta apertada,
+a mesma direcao em que o tiro sai):
 
-    se |velocidade| > 100 px/s: angulo = atan2(vel.y, vel.x)
-    senao: mantem o ultimo angulo
+    angulo = atan2(facing.y, facing.x) em graus
 
-Por que o limite de 100? O vento empurra o heroi parado a uns 42 px/s, e
-contra uma parede a velocidade zera. Sem o limite a nave giraria sozinha
-nesses casos.
+Primeira versao (bug achado jogando): o angulo vinha da VELOCIDADE do
+corpo. Mas a velocidade segue as setas aos poucos (steering) e o vento a
+entorta. Numa virada rapida, soltando a seta no meio da curva, a nave
+ficava parada na DIAGONAL, enquanto o tiro saia reto para a ultima seta.
+Usando o facing, o desenho e o tiro tem sempre a mesma direcao, e o vento
+ou uma parede nao giram a nave.
 
 Piscar: enquanto o heroi esta invulneravel (1 s depois de levar dano),
 ele fica visivel 0,1 s e escondido 0,1 s, usando um sf::Clock. O

@@ -1,6 +1,7 @@
 #include "Arena.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <queue>
 
 namespace {
@@ -284,4 +285,19 @@ Vector2D Arena::nextStepToward(const Vector2D& from, const Vector2D& to) const {
         }
     }
     return to;
+}
+
+bool Arena::hasClearShot(const Vector2D& from, const Vector2D& to, float halfExtent) const {
+    const Vector2D offset = to - from;
+    const Vector2D half(halfExtent, halfExtent);
+    // A step no longer than the half side: consecutive boxes overlap, so no
+    // wall cell can fit between two of them.
+    const int steps = std::max(1, static_cast<int>(std::ceil(offset.length() / halfExtent)));
+    for (int i = 0; i <= steps; ++i) {
+        const Vector2D centre = from + offset * (static_cast<float>(i) / steps);
+        if (overlapsWall(AABB{centre - half, centre + half})) {
+            return false;
+        }
+    }
+    return true;
 }

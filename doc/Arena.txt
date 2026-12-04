@@ -35,6 +35,7 @@ testada sem abrir janela.
         const std::vector<Vector2D>& spikes() const;
         Vector2D randomCellAwayFrom(const Vector2D& from, float minTiles) const;
         Vector2D nextStepToward(const Vector2D& from, const Vector2D& to) const;
+        bool hasClearShot(const Vector2D& from, const Vector2D& to, float halfExtent) const;
     };
 
     struct WindZone { Rect cells; Vector2D acceleration; };
@@ -223,9 +224,42 @@ inimigos a 60 quadros por segundo, sao ~300 mil celulas visitadas por
 segundo. E pouco para o processador.
 
 
+9b. hasClearShot(de, para, meioLado): LINHA DE TIRO LIVRE
+--------------------------------------------------------
+Pergunta do atirador: "se eu atirar agora, o tiro chega no heroi ou bate
+na parede?" O nextStepToward nao serve, porque ele diz por onde ANDAR,
+nao se a linha reta esta livre.
+
+Ideia: arrastar a caixa do tiro (quadrado de lado 2 * meioLado) pelo
+segmento, testando overlapsWall em cada posicao:
+
+    passos = teto(|para - de| / meioLado)    (pelo menos 1)
+    para i = 0 .. passos:
+        centro = de + (para - de) * i / passos
+        se overlapsWall(caixa em volta de centro): devolve false
+    devolve true
+
+Por que passo <= meioLado? Duas caixas seguidas se sobrepoem, entao nao
+sobra espaco para uma celula de parede (64 px) passar entre elas sem ser
+vista.
+
+Por que a CAIXA e nao so um ponto? Uma linha pode passar raspando na
+quina de uma parede. Um ponto passaria, mas o tiro de verdade (12 x 12)
+bateria na quina. Testando a caixa, a resposta bate com o que o tiro
+faria.
+
+Custo: com alcance de 8 celulas (512 px) e meioLado 6, sao no maximo 86
+testes por atirador por quadro, cada um olhando ate 4 celulas.
+
+O vento pode entortar o tiro depois que ele sai. Isso nao e considerado:
+a pergunta e so se a linha reta esta livre.
+
+
 10. COMO FOI TESTADO
 -------------------
 Testes de unidade (fora do repositorio):
+  - hasClearShot: corredor livre -> true; parede entre os pontos ->
+    false; linha que so raspa a quina de uma parede -> false;
   - o mapa tem 30 x 17;
   - sementes 1 a 50: todas com pelo menos 40% livre;
   - mesma semente -> mesmo mapa;

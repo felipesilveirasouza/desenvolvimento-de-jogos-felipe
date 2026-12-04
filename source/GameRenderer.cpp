@@ -7,10 +7,6 @@ namespace {
 
 constexpr float PI = 3.14159265f;
 
-/// Below this speed (px/s) the hero keeps its last angle, so the wind drift
-/// (about 42 px/s) or a wall stop does not turn the ship around.
-constexpr float TURN_MIN_SPEED = 100.0f;
-
 /// Blink period while invulnerable: visible half of it, hidden the other half.
 constexpr float BLINK_PERIOD = 0.2f;
 
@@ -106,11 +102,10 @@ void GameRenderer::drawActor(sf::RenderTarget& target, Actor& actor, const GameW
     sprite.setScale(1.0f, 1.0f);
 
     if (actor.kind == ActorKind::Hero) {
-        // GameWorld does not expose the facing; the velocity gives it.
-        if (actor.body.velocity.length() > TURN_MIN_SPEED) {
-            m_heroAngle = degrees(actor.body.velocity);
-        }
-        sprite.setRotation(m_heroAngle);
+        // The facing, not the velocity: the velocity lags behind the arrows
+        // (steering) and the wind bends it, so it can point between two
+        // directions while the shots follow the facing.
+        sprite.setRotation(degrees(world.heroFacing()));
         if (world.heroInvulnerable()
             && std::fmod(m_clock.getElapsedTime().asSeconds(), BLINK_PERIOD) > BLINK_PERIOD * 0.5f) {
             return;

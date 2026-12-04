@@ -81,6 +81,10 @@ public:
     /// True during the 1.0 s after the hero takes damage.
     [[nodiscard]] bool        heroInvulnerable() const noexcept;
 
+    /// Unit vector of the last direction the player moved: where the ship
+    /// points and where its shots go. (1, 0) before any movement.
+    [[nodiscard]] Vector2D    heroFacing() const noexcept;
+
     /// @pre startMatch() or startScene() was called.
     [[nodiscard]] Actor&       hero() noexcept;
     [[nodiscard]] const Actor& hero() const noexcept;

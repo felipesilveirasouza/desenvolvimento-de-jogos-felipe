@@ -193,10 +193,14 @@ void GameWorld::steerEnemies() {
             }
         } else if (actor.kind == ActorKind::Shooter) {
             const float distance = (heroAt - at).length();
+            // Behind a wall the hero does not count as near: the shooter
+            // walks around the wall (Approach) instead of firing into it.
+            const bool clear = distance <= SHOOTER_RANGE * TILE_SIZE
+                            && m_arena.hasClearShot(at, heroAt, halfExtentFor(ActorKind::EnemyShot));
             const BTContext facts{
-                { "HeroInRange",  distance <= SHOOTER_RANGE * TILE_SIZE ? 1 : 0 },
+                { "HeroInRange",  clear ? 1 : 0 },
                 { "CanShoot",     actor.cooldown <= 0.0f ? 1 : 0 },
-                { "HeroTooClose", distance < SHOOTER_TOO_CLOSE * TILE_SIZE ? 1 : 0 } };
+                { "HeroTooClose", clear && distance < SHOOTER_TOO_CLOSE * TILE_SIZE ? 1 : 0 } };
             const std::string command = m_shooterTree.tick(facts);
             if (command == "Shoot") {
                 Actor& shot = spawn(ActorKind::EnemyShot, at);
@@ -342,6 +346,8 @@ int GameWorld::score() const noexcept { return m_score; }
 int GameWorld::wave() const noexcept { return m_wave; }
 MatchStatus GameWorld::status() const noexcept { return m_status; }
 bool GameWorld::heroInvulnerable() const noexcept { return m_invulnerable > 0.0f; }
+
+Vector2D GameWorld::heroFacing() const noexcept { return m_facing; }
 
 Actor& GameWorld::hero() noexcept { return *m_hero; }
 const Actor& GameWorld::hero() const noexcept { return *m_hero; }

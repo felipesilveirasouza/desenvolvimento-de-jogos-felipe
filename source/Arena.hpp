@@ -96,6 +96,15 @@ public:
      */
     [[nodiscard]] Vector2D nextStepToward(const Vector2D& from, const Vector2D& to) const;
 
+    /**
+     * @brief True if a square box of half side @p halfExtent can travel in a
+     *        straight line from @p from to @p to without touching a wall.
+     * @details Slides the box along the segment in steps of at most
+     *          @p halfExtent, so it cannot jump over the corner of a wall.
+     */
+    [[nodiscard]] bool hasClearShot(const Vector2D& from, const Vector2D& to,
+                                    float halfExtent) const;
+
 private:
     void placeWindZones(const std::vector<Rect>& rooms, std::mt19937& rng);
     void placeSpikes(std::mt19937& rng);

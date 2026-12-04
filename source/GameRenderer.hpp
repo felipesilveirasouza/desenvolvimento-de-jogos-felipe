@@ -53,7 +53,6 @@ private:
     sf::Texture m_floor, m_wall, m_wind;
     sf::Texture m_hero, m_chaser, m_shooter, m_heroShot, m_enemyShot, m_spike, m_potion;
     sf::Font    m_font;
-    float       m_heroAngle{0.0f};   ///< Degrees; last direction the hero moved.
     sf::Clock   m_clock;             ///< Drives the invulnerability blink.
 };
 

@@ -265,9 +265,20 @@ Arvore do atirador:
 
 Fatos montados a cada passo (d = distancia entre os centros):
 
-    HeroInRange  = d <= 8 * 64      (8 celulas)
+    livre        = d <= 8 * 64  E  arena.hasClearShot(atirador, heroi, 6)
+    HeroInRange  = livre                       (8 celulas, sem parede no meio)
     CanShoot     = cooldown <= 0
-    HeroTooClose = d <  4 * 64      (4 celulas)
+    HeroTooClose = livre E d < 4 * 64          (4 celulas)
+
+"livre" quer dizer que um tiro (caixa de 12 x 12) consegue ir em linha
+reta do atirador ate o heroi sem encostar em parede (ver Arena.txt).
+
+Primeira versao (bug achado jogando): os fatos olhavam so a distancia.
+Com o heroi do outro lado de uma parede, o atirador achava que estava no
+alcance: atirava na parede, ou recuava em linha reta e ficava encostado
+nela. Agora, com parede no meio, nenhum dos dois fatos vale, a arvore
+cai no "Approach" e o atirador contorna a parede pelo caminho mais curto
+ate ter o heroi na mira.
 
 O Selector testa de cima para baixo e fica com o primeiro que da certo:
   1. "Shoot": heroi no alcance e arma pronta. Cria um tiro inimigo no
